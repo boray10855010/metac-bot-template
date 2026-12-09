@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -703,8 +704,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     run_mode: Literal["tournament", "metaculus_cup", "test_questions"] = args.mode
 
+    # Praxis: fail closed before contacting any external service.
+    live_enabled = os.getenv("PRAXIS_LIVE_ENABLED", "").lower() == "true"
+    test_enabled = os.getenv("PRAXIS_TEST_ENABLED", "").lower() == "true"
+    if run_mode != "test_questions" and not live_enabled:
+        logger.info("Live forecasting is disabled. No API calls made.")
+        raise SystemExit(0)
+    if run_mode == "test_questions" and not test_enabled:
+        logger.info("Testing is disabled. No API calls made.")
+        raise SystemExit(0)
     check_environment(strict=True)
-    publish_to_metaculus = True
+    publish_to_metaculus = run_mode != "test_questions" or os.getenv("PRAXIS_TEST_PUBLISH", "").lower() == "true"
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
     # Configure the bot. The `llms=` block below is commented out to use
@@ -712,7 +722,7 @@ if __name__ == "__main__":
     # uncomment and edit to pin specific models.
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=5,
+        predictions_per_research_report=1 if run_mode == "test_questions" else 5,
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
