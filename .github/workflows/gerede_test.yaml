@@ -1,6 +1,10 @@
 name: Gerede paired practice test
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/gerede-practice-v2-trigger-20261211.txt'
 permissions:
   contents: read
 concurrency:
@@ -9,7 +13,7 @@ concurrency:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
