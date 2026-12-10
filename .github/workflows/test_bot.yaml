@@ -1,10 +1,6 @@
 name: Test Bot
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/praxis-api-check-20261211.txt'
   workflow_dispatch:
     inputs:
       test_mode:
@@ -49,7 +45,7 @@ jobs:
               raise SystemExit("Model credential missing.")
           PY
       - name: Verify OpenRouter with one free request (no competition questions)
-        if: github.event_name == 'push' || inputs.test_mode == 'api-check'
+        if: inputs.test_mode == 'api-check'
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
