@@ -781,10 +781,15 @@ if __name__ == "__main__":
         # the recommended target for smoke-testing your bot.
         # https://www.metaculus.com/tournament/bot-testing-area/
         template_bot.skip_previously_forecasted_questions = False
+        # Bound practice runs to at most two questions to conserve free quota.
+        practice_questions = template_bot.metaculus_client.get_all_open_questions_from_tournament(
+            "bot-testing-area"
+        )
+        practice_questions = practice_questions[:2]
+        if not practice_questions:
+            raise SystemExit("No open practice questions available.")
         forecast_reports = asyncio.run(
-            template_bot.forecast_on_tournament(
-                "bot-testing-area", return_exceptions=True
-            )
+            template_bot.forecast_questions(practice_questions, return_exceptions=True)
         )
 
     template_bot.log_report_summary(forecast_reports)
@@ -793,3 +798,5 @@ if __name__ == "__main__":
         will_publish=publish_to_metaculus,
         tournament_url=TOURNAMENT_URLS.get(run_mode),
     )
+    if run_mode == "test_questions" and (not forecast_reports or any(isinstance(r, BaseException) for r in forecast_reports)):
+        raise SystemExit("Practice test did not complete successfully.")
