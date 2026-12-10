@@ -1,6 +1,10 @@
 name: Test Bot
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/praxis-practice-20261211.txt'
   workflow_dispatch:
     inputs:
       test_mode:
@@ -70,15 +74,15 @@ jobs:
           print("Model:", data.get("model", "unknown"))
           PY
       - name: Install uv
-        if: inputs.test_mode == 'dry-run'
+        if: github.event_name == 'push' || inputs.test_mode == 'dry-run'
         uses: astral-sh/setup-uv@v10.3.0
         with:
           version: "0.13.1"
       - name: Install dependencies
-        if: inputs.test_mode == 'dry-run'
+        if: github.event_name == 'push' || inputs.test_mode == 'dry-run'
         run: uv sync --locked
       - name: Run practice questions without publishing
-        if: inputs.test_mode == 'dry-run'
+        if: github.event_name == 'push' || inputs.test_mode == 'dry-run'
         env:
           PRAXIS_TEST_ENABLED: "true"
           PRAXIS_TEST_PUBLISH: "false"
