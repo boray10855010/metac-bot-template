@@ -4,10 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       test_mode:
-        description: "Config check is free; dry run uses model credits but never publishes"
+        description: "Config check is offline; API check uses one free request; dry run never publishes"
         type: choice
         options:
           - config-check
+          - api-check
           - dry-run
         default: config-check
 
@@ -40,8 +41,33 @@ jobs:
               print(f"{name}: {'configured' if os.getenv(name) else 'missing'}")
           if not os.getenv("METACULUS_TOKEN"):
               raise SystemExit("Metaculus credential missing.")
-          if os.environ.get("TEST_MODE") == "dry-run" and not os.getenv("OPENROUTER_API_KEY"):
+          if not os.getenv("OPENROUTER_API_KEY"):
               raise SystemExit("Model credential missing.")
+          PY
+      - name: Verify OpenRouter with one free request (no competition questions)
+        if: inputs.test_mode == 'api-check'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError, URLError
+          payload = {"model": "openrouter/free", "messages": [{"role": "user", "content": "Reply with the word OK."}], "max_tokens": 32}
+          req = Request("https://openrouter.ai/api/v1/chat/completions",
+                        data=json.dumps(payload).encode(),
+                        headers={"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"], "Content-Type": "application/json"})
+          try:
+              with urlopen(req, timeout=90) as r:
+                  data = json.load(r)
+          except HTTPError as e:
+              raise SystemExit(f"OpenRouter returned HTTP {e.code}") from None
+          except URLError:
+              raise SystemExit("OpenRouter connection failed") from None
+          if not data.get("choices"):
+              raise SystemExit("No completion returned")
+          print("Free-model API connection succeeded.")
+          print("Model:", data.get("model", "unknown"))
           PY
       - name: Install uv
         if: inputs.test_mode == 'dry-run'
