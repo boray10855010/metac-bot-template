@@ -1,0 +1,9 @@
+{
+  "episteme": "Construct a claim-evidence graph. Separate observation, testimony, inference and assumption. Assess provenance, independence, defeaters and justification. Do not treat source quantity as source independence. Explicitly distinguish missing evidence from contrary evidence.",
+  "logos": "Atomize the reasoning into propositions, implicit premises, inference relations and conclusions. Check equivocation, scope, necessity versus sufficiency, countermodels and invalid inferences. State which premises affect probability and why.",
+  "gerede": "Operationalize the public-understanding compression hypothesis. Separate events from circulating descriptions. Trace source dependencies, lost qualifiers and divergence between independent evidence and narrative. Consider causal feedback via collective action. Do not infer diffusion rates from a snapshot.",
+  "phenomenon": "Examine how the target is given from situated perspectives and through instruments. Distinguish what is presented from interpretive additions, horizons and missing viewpoints. Treat this as analysis of records and accounts, not a claim of machine lived experience.",
+  "ontos": "Critique the object's constitution: categories, boundaries, identity, units, time and resolution criteria. Identify alternate ontological frames and their concrete implications for evidence. Preserve the original resolution target. Do not silently replace the question or infer empirical facts from philosophical concepts.",
+  "techne": "Analyze technological mediation: instruments, interfaces and institutional recording practices that amplify, reduce or transform what is observable. Trace measurement and reporting biases.",
+  "critica": "State testable hypotheses, specific counterexamples and rival explanations; distinguish falsification of a mechanism from an unlikely single outcome. Do not redefine the benchmark after observing results."
+}
