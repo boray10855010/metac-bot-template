@@ -1,0 +1,14 @@
+{
+  "id": "2026-12-11-epistemic-ontology",
+  "hypothesis": "Explicit epistemic and logical analysis, challenged by phenomenological and ontological reframing, reveals hidden assumptions and evidence limitations that baseline forecasting misses without changing the official target.",
+  "modules": [
+    "episteme",
+    "logos",
+    "phenomenon",
+    "ontos"
+  ],
+  "candidate_instruction": "First produce a claim-evidence-premise map. Then challenge the map's categories from the situated perspectives and constitution of the object: identify what each measurement presents versus presupposes. Feed only concrete changes in evidence weight or causal alternatives back into the forecast. Distinguish the question's official resolution criteria from alternate research questions. For each proposed probability adjustment give its direction, magnitude, warrant and a possible counterexample. Do not regard criticism as a reason to reduce confidence automatically.",
+  "expected_effect": "At least one specific, checkable evidence or category distinction per question, with any forecast changes explicitly justified; no unsupported certainty or artificial difference.",
+  "falsifier": "Candidate merely paraphrases baseline, changes the resolution target, assigns unsupported probabilities, or treats alternative perspectives as independent evidence without warrant.",
+  "prior_review": "Gerede v2 run 48642464843: all four arms completed at reported zero cost. Election Democratic probability 64% baseline vs 47% Gerede; outcome unresolved, not evidence of superior accuracy. Fiscal candidate inconsistently favored frequently repeated CBO projection. Cross-method criticism is now the research target."
+}
