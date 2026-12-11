@@ -1,0 +1,34 @@
+name: Praxis Core research
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'praxis/plan.json'
+permissions:
+  contents: read
+concurrency:
+  group: praxis-forecast
+  cancel-in-progress: false
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - run: uv sync --locked
+      - name: Validate and execute bounded practice experiment
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PYTHONPATH: .
+        run: |
+          python -m py_compile praxis/run_experiment.py
+          uv run python praxis/run_experiment.py
