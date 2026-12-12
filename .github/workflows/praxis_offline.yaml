@@ -28,3 +28,6 @@ jobs:
         run: |
           python -m json.tool praxis/plan.json > /dev/null
           python -m json.tool praxis/methods.json > /dev/null
+
+      - name: Run mocked acceptance suite
+        run: python -m unittest -v praxis.test_acceptance
