@@ -1,0 +1,30 @@
+name: Praxis offline checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'praxis/**'
+      - '.github/workflows/praxis_offline.yaml'
+permissions:
+  contents: read
+concurrency:
+  group: praxis-offline
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile research code without importing it
+        run: python -m compileall -q praxis
+      - name: Validate research JSON
+        run: |
+          python -m json.tool praxis/plan.json > /dev/null
+          python -m json.tool praxis/methods.json > /dev/null
