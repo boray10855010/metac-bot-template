@@ -50,6 +50,17 @@ def valid_forecast(question, forecast):
         return isinstance(forecast, dict) and set(forecast) == set(keys) and all(number(forecast[k]) for k in keys) and all(forecast[a] <= forecast[b] for a,b in zip(keys,keys[1:]))
     return False
 
+class ExperimentSafetyError(RuntimeError):
+    pass
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
 def run_arm(question, evidence, prompt, arm):
     payload = {"model": MODEL, "temperature": 0, "max_tokens": MAX_TOKENS,
                "messages": [{"role": "system", "content": prompt},
@@ -64,16 +75,16 @@ def run_arm(question, evidence, prompt, arm):
     raw = choice["message"].get("content") or ""
     usage = data.get("usage", {})
     emit("usage", arm=arm, url=question["url"], model=data.get("model"), usage=usage, finish_reason=choice.get("finish_reason"))
-    if usage.get("cost", 0) not in (0, None):
-        raise RuntimeError("Unexpected nonzero reported cost")
+    if not isinstance(usage, dict) or type(usage.get("cost")) not in (int, float) or usage["cost"] != 0:
+        raise ExperimentSafetyError("Missing or nonzero reported cost")
     if data.get("model") != MODEL:
-        raise RuntimeError("Unexpected model")
-    if choice.get("finish_reason") == "length" or not raw.strip():
+        raise ExperimentSafetyError("Unexpected model")
+    if choice.get("finish_reason") != "stop" or not raw.strip():
         raise ValueError("Truncated or empty response")
     cleaned = raw.strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-    result = json.loads(cleaned)
+    result = json.loads(cleaned, object_pairs_hook=unique_object)
     if not isinstance(result, dict) or not isinstance(result.get("rationale"), str) or not result["rationale"].strip() or not valid_forecast(question, result.get("forecast")):
         raise ValueError("Invalid structured forecast")
     if arm == "candidate" and not isinstance(result.get("method_audit"), dict):
@@ -104,8 +115,8 @@ def main():
             except Exception as exc:
                 failures += 1
                 emit("failure", arm=arm, url=question["url"], error_type=type(exc).__name__, error=str(exc)[:200])
-                if str(exc) == "Unexpected nonzero reported cost":
-                    raise SystemExit("Stopping experiment on unexpected cost")
+                if isinstance(exc, ExperimentSafetyError):
+                    raise SystemExit("Stopping experiment on safety violation")
     emit("summary", questions=len(QIDS), failures=failures, submissions=0, accuracy_status="unresolved; no promotion")
     if failures:
         raise SystemExit(1)
