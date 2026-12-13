@@ -87,9 +87,10 @@ def run_arm(question, evidence, prompt, arm):
     result = json.loads(cleaned, object_pairs_hook=unique_object)
     if not isinstance(result, dict) or not isinstance(result.get("rationale"), str) or not result["rationale"].strip() or not valid_forecast(question, result.get("forecast")):
         raise ValueError("Invalid structured forecast")
-    if arm == "candidate" and not isinstance(result.get("method_audit"), dict):
-        raise ValueError("Candidate missing method audit")
-    emit("result", arm=arm, url=question["url"], result=result)
+    audit_valid = arm != "candidate" or isinstance(result.get("method_audit"), dict)
+    emit("result", arm=arm, url=question["url"], result=result, method_audit_valid=audit_valid)
+    if not audit_valid:
+        raise ValueError("Candidate missing method audit; valid forecast retained")
 
 def main():
     plan, methods = load_plan()
