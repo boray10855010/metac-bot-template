@@ -37,9 +37,17 @@ def candidate(i, **kw):
     return c
 
 
+def raw_for(p, model=MODEL, cost=0):
+    """A fake raw chat-completions response (offline fixture, never from a model)."""
+    return json.dumps({"model": model, "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": cost},
+                       "choices": [{"message": {"content": json.dumps({"forecast": p, "rationale": "fixture"})}}]})
+
+
 def arm(p, **kw):
-    a = {"forecast": p, "model": MODEL, "cost_usd": 0, "run_id": "run-1", "output_sha256": "ab" * 32,
-         "completed_at": "2026-12-14T01:10:00Z"}
+    out = raw_for(p)
+    a = {"forecast": p, "model": MODEL, "cost_usd": 0, "run_id": "1001", "completed_at": "2026-12-14T01:10:00Z",
+         "raw_prompt": "fixture prompt", "prompt_sha256": pf.sha256_text("fixture prompt"),
+         "raw_output": out, "output_sha256": pf.sha256_text(out)}
     a.update(kw)
     return a
 
@@ -65,23 +73,35 @@ def rehash(records, manifest):
 
 def proof_for(records, manifest, uploaded="2026-12-14T02:00:00Z", **extra):
     """What collect_proof would return from the API for a faithful artifact."""
-    p = {"repo": "o/r", "run_id": "1", "head_sha": "abc", "artifact_id": "9", "artifact_run_id": "1",
-         "artifact_head_sha": "abc", "artifact_uploaded_at": uploaded,
+    p = {"repo": pf.TRUSTED_REPO, "run_id": "1", "head_sha": "abc", "artifact_id": "9", "artifact_run_id": "1",
+         "artifact_head_sha": "abc", "artifact_uploaded_at": uploaded, "run_status": "completed",
+         "run_conclusion": "success", "run_updated_at": uploaded,
          "artifact_records_sha256": manifest["records_sha256"], "artifact_manifest_sha256": pf.manifest_sha256(manifest)}
     p.update(extra)
-    return p
+    return pf.CollectedProof(p)  # simulates an in-process collect_proof() result (API responses are faked)
+
+
+def llm_proof(manifest, plan_at="2026-12-14T00:45:00Z", started="2026-12-14T01:05:00Z", updated="2026-12-14T01:12:00Z"):
+    return {"plan_comment_id": "55", "plan_comment_created_at": plan_at, "plan_comment_updated_at": plan_at,
+            "plan_comment_body": pf.plan_comment(manifest), "llm_runs": {"1001": {
+                "status": "completed", "conclusion": "success", "run_started_at": started, "updated_at": updated, "head_sha": "abc"}}}
+
+
+def cdict(base, **kw):
+    return pf.CollectedProof(dict(base, **kw))
 
 
 def comment_for(manifest, created="2026-12-14T01:30:00Z", **extra):
-    c = {"comment_id": "77", "comment_created_at": created, "comment_updated_at": created,
+    c = {"repo": pf.TRUSTED_REPO, "comment_id": "77", "comment_created_at": created, "comment_updated_at": created,
          "comment_body": "freeze\n" + pf.proof_comment(manifest) + "\n"}
     c.update(extra)
-    return c
+    return pf.CollectedProof(c)
 
 
-def resolutions(records, resolved="2027-01-31T00:00:00Z", known=None):
+def resolutions(records, resolved="2027-01-31T00:00:00Z", known=None, sourced=True):
+    src = {"outcome_known_source_url": "https://example.invalid/public", "outcome_known_source_sha256": "cd" * 32} if sourced else {}
     return [dict({"question_id": r["question_id"], "outcome": i % 2, "resolved_at": resolved},
-                 **({"outcome_known_at": known} if known else {})) for i, r in enumerate(records)]
+                 **(dict({"outcome_known_at": known}, **src) if known else {})) for i, r in enumerate(records)]
 
 
 def pr1_calibrate(p, a, b, clip=0.01):  # verbatim formula of PR #1 run_scored_benchmark (CLIP = 0.01)
@@ -134,15 +154,15 @@ class ProspectiveFreeze(unittest.TestCase):
         records, manifest = build()
         res = resolutions(records, resolved="2026-12-14T03:00:00Z")
         late_artifact = proof_for(records, manifest, uploaded="2026-12-14T04:00:00Z")
-        self.assertFalse(pf.audit_proof(records, manifest, dict(late_artifact, comment_created_at="2026-12-14T01:30:00Z"), res)["ok"])  # no body/id
+        self.assertFalse(pf.audit_proof(records, manifest, cdict(late_artifact, comment_created_at="2026-12-14T01:30:00Z"), res)["ok"])  # no body/id
         unrelated = comment_for(manifest, comment_body="hello world, unrelated early comment")
-        self.assertFalse(pf.audit_proof(records, manifest, dict(late_artifact, **unrelated), res)["ok"])
+        self.assertFalse(pf.audit_proof(records, manifest, cdict(late_artifact, **unrelated), res)["ok"])
         wrong_digest = comment_for(manifest, comment_body=pf.proof_comment(manifest).replace(manifest["records_sha256"], "0" * 64))
-        self.assertFalse(pf.audit_proof(records, manifest, dict(late_artifact, **wrong_digest), res)["ok"])
+        self.assertFalse(pf.audit_proof(records, manifest, cdict(late_artifact, **wrong_digest), res)["ok"])
         edited = comment_for(manifest, comment_updated_at="2026-12-14T05:00:00Z")
-        self.assertFalse(pf.audit_proof(records, manifest, dict(late_artifact, **edited), res)["ok"])
-        self.assertFalse(pf.audit_proof(records, manifest, dict(late_artifact, **comment_for(manifest, comment_id="")), res)["ok"])
-        good = pf.audit_proof(records, manifest, dict(late_artifact, **comment_for(manifest)), resolutions(records, "2027-01-31T00:00:00Z"))
+        self.assertFalse(pf.audit_proof(records, manifest, cdict(late_artifact, **edited), res)["ok"])
+        self.assertFalse(pf.audit_proof(records, manifest, cdict(late_artifact, **comment_for(manifest, comment_id="")), res)["ok"])
+        good = pf.audit_proof(records, manifest, cdict(late_artifact, **comment_for(manifest)), resolutions(records, "2027-01-31T00:00:00Z"))
         self.assertTrue(good["ok"], good["errors"]); self.assertTrue(good["committed_at"].startswith("2026-12-14T01:30"))
 
     def test_p0_1_artifact_digest_mismatch_rejected_even_with_right_run_and_head(self):
@@ -160,7 +180,7 @@ class ProspectiveFreeze(unittest.TestCase):
         self.assertFalse(pf.audit_proof(records, manifest, self_filled, res)["ok"])
         self.assertFalse(pf.audit_proof(records, manifest, {}, res)["ok"])
         # a bad artifact digest plus a valid comment: bad evidence is an error, not silently skipped
-        self.assertFalse(pf.audit_proof(records, manifest, dict(proof_for(records, manifest, artifact_records_sha256="0" * 64), **comment_for(manifest)), res)["ok"])
+        self.assertFalse(pf.audit_proof(records, manifest, cdict(proof_for(records, manifest, artifact_records_sha256="0" * 64), **comment_for(manifest)), res)["ok"])
         # artifact absent (expired/not fetched) + valid comment: comment time alone is used
         rep = pf.audit_proof(records, manifest, comment_for(manifest), res)
         self.assertTrue(rep["ok"], rep["errors"])
@@ -173,13 +193,14 @@ class ProspectiveFreeze(unittest.TestCase):
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr(pf.RECORDS_FILE, (Path(d) / pf.RECORDS_FILE).read_text())
                 z.writestr(pf.MANIFEST_FILE, (Path(d) / pf.MANIFEST_FILE).read_text())
-        api = {"repos/o/r/actions/runs/1": {"id": 1, "head_sha": "abc"},
-               "repos/o/r/actions/artifacts/9": {"id": 9, "created_at": "2026-12-14T02:00:00Z", "updated_at": "2026-12-14T02:00:01Z",
+        api = {"repos/%s/actions/runs/1" % pf.TRUSTED_REPO: {"id": 1, "head_sha": "abc", "status": "completed", "conclusion": "success", "updated_at": "2026-12-14T02:00:02Z"},
+               "repos/%s/actions/artifacts/9" % pf.TRUSTED_REPO: {"id": 9, "created_at": "2026-12-14T02:00:00Z", "updated_at": "2026-12-14T02:00:01Z",
                                                  "expired": False, "workflow_run": {"id": 1, "head_sha": "abc"}},
-               "repos/o/r/issues/comments/77": {"id": 77, "created_at": "2026-12-14T01:30:00Z", "updated_at": "2026-12-14T01:30:00Z",
+               "repos/%s/issues/comments/77" % pf.TRUSTED_REPO: {"id": 77, "created_at": "2026-12-14T01:30:00Z", "updated_at": "2026-12-14T01:30:00Z",
                                                 "body": pf.proof_comment(manifest)}}
-        proof = pf.collect_proof(manifest, "o/r", 1, 9, 77, get_json=api.__getitem__, get_bytes=lambda p: buf.getvalue())
+        proof = pf.collect_proof(manifest, pf.TRUSTED_REPO, 1, 9, 77, get_json=api.__getitem__, get_bytes=lambda p: buf.getvalue())
         self.assertEqual(proof["artifact_uploaded_at"], "2026-12-14T02:00:01Z")
+        self.assertIsInstance(proof, pf.CollectedProof)
         rep = pf.audit_proof(records, manifest, proof, resolutions(records))
         self.assertTrue(rep["ok"], rep["errors"]); self.assertTrue(rep["committed_at"].startswith("2026-12-14T01:30"))
 
@@ -202,14 +223,15 @@ class ProspectiveFreeze(unittest.TestCase):
         proof = proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z")
         base = resolutions(records, resolved="2026-12-14T11:00:00Z")
         # outcome public 10:00, committed 10:30, resolved 11:00 -> passes resolved_at check, must NOT be strict
-        counter = [dict(x, outcome_known_at="2026-12-14T10:00:00Z") for x in base]
+        src = {"outcome_known_source_url": "https://example.invalid/public", "outcome_known_source_sha256": "cd" * 32}
+        counter = [dict(x, outcome_known_at="2026-12-14T10:00:00Z", **src) for x in base]
         rep = pf.audit_proof(records, manifest, proof, counter)
         self.assertFalse(rep["ok"]); self.assertEqual(rep["strict_ids"], [])
         self.assertTrue(any("outcome already public" in e for e in rep["errors"]))
         unknown = pf.audit_proof(records, manifest, proof, base)  # outcome_known_at unknown
         self.assertTrue(unknown["ok"], unknown["errors"])
         self.assertEqual(unknown["strict_ids"], []); self.assertEqual(len(unknown["sensitivity_ids"]), len(records))
-        known = [dict(x, outcome_known_at="2026-12-14T10:45:00Z") for x in base[:4]] + base[4:]
+        known = [dict(x, outcome_known_at="2026-12-14T10:45:00Z", **src) for x in base[:4]] + base[4:]
         mixed = pf.audit_proof(records, manifest, proof, known)
         self.assertTrue(mixed["ok"], mixed["errors"])
         self.assertEqual(len(mixed["strict_ids"]), 4); self.assertEqual(len(mixed["sensitivity_ids"]), len(records) - 4)
@@ -218,7 +240,7 @@ class ProspectiveFreeze(unittest.TestCase):
         self.assertEqual(len(rows), 4); self.assertTrue(all(r["strict"] and r["prospective"] for r in rows))
         both = pf.benchmark_rows(records, known, mixed, candidate="frozen_calibrator", baseline="market_raw", include_sensitivity=True)
         self.assertEqual(len(both), len(records)); self.assertEqual(sum(r["strict"] for r in both), 4)
-        self.assertFalse(pf.audit_proof(records, manifest, proof, [dict(base[0], outcome_known_at="2026-12-14T12:00:00Z")] + base[1:])["ok"])
+        self.assertFalse(pf.audit_proof(records, manifest, proof, [dict(base[0], outcome_known_at="2026-12-14T12:00:00Z", **src)] + base[1:])["ok"])
 
     def test_resolutions_cannot_backfill_or_modify(self):
         records, manifest = build()
@@ -286,31 +308,172 @@ class ProspectiveFreeze(unittest.TestCase):
                 return rc, out.getvalue()
             rc, out = run()
             self.assertNotEqual(rc, 0); self.assertNotIn('"prospective"', out)  # no proof, no opt-out
-            rc, out = run("--proof", d + "/proof.json", "--include-sensitivity")
+            rc, out = run("--proof-json", d + "/proof.json", "--include-sensitivity")  # offline JSON: unverified only
             self.assertEqual(rc, 0); rows = [json.loads(x) for x in out.splitlines()]
             self.assertEqual(len(rows), 3)  # LLM arms: selected subset only
-            self.assertTrue(all(r["prospective"] and not r["strict"] for r in rows))  # outcome_known_at unknown -> sensitivity only
-            rc, out = run("--proof", d + "/proof.json")
-            self.assertEqual((rc, out.strip()), (0, ""))  # strict-only: nothing strict
+            self.assertFalse(any(r["prospective"] or r["strict"] for r in rows))
+            self.assertEqual({r["proof_status"] for r in rows}, {"unverified"})
             rc, out = run("--allow-unproven", "--candidate", "frozen_calibrator", "--baseline", "market_raw")
             self.assertEqual(rc, 0); rows = [json.loads(x) for x in out.splitlines()]
             self.assertEqual(len(rows), 12); self.assertFalse(any(r["prospective"] for r in rows))
             # tamper -> nonzero and no data
             t = Path(d, pf.RECORDS_FILE); t.write_text(t.read_text().replace('"market_raw":0.05', '"market_raw":0.99', 1))
-            for a in (["--allow-unproven"], ["--proof", d + "/proof.json"]):
+            for a in (["--allow-unproven"], ["--proof-json", d + "/proof.json"]):
                 rc, out = run(*a)
                 self.assertNotEqual(rc, 0); self.assertNotIn('"id"', out)
             t.write_text(pf.records_text(records))
             Path(d, "res_dup.jsonl").write_text("".join(json.dumps(x) + "\n" for x in res + res[:1]))
             out = io.StringIO()
             with redirect_stdout(out):
-                rc = pf.main(["benchmark-rows", d, d + "/res_dup.jsonl", "--proof", d + "/proof.json"])
+                rc = pf.main(["benchmark-rows", d, d + "/res_dup.jsonl", "--proof-json", d + "/proof.json"])
             self.assertNotEqual(rc, 0); self.assertNotIn('"id"', out.getvalue())
-            Path(d, "late.json").write_text(json.dumps(proof_for(records, manifest, uploaded="2027-02-01T00:00:00Z")))
-            out = io.StringIO()
-            with redirect_stdout(out):
-                rc = pf.main(["benchmark-rows", d, d + "/res.jsonl", "--proof", d + "/late.json"])
+            out = io.StringIO()  # trusted (API) path with a late artifact: rejected, no data
+            with patch.object(pf, "collect_proof", return_value=proof_for(records, manifest, uploaded="2027-02-01T00:00:00Z")), redirect_stdout(out):
+                rc = pf.main(["benchmark-rows", d, d + "/res.jsonl", "--repo", pf.TRUSTED_REPO, "--run-id", "1", "--artifact-id", "9"])
             self.assertNotEqual(rc, 0); self.assertNotIn('"id"', out.getvalue())
+
+    # ----- GPT-006 P0: handwritten consistent proof must never yield strict output -----
+    def _cli(self, d, *a):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = pf.main(list(a))
+        return rc, out.getvalue()
+
+    def test_gpt006_handwritten_consistent_proof_never_strict(self):
+        records, manifest = build()
+        res = resolutions(records, known="2027-01-31T00:00:00Z")
+        forged = dict(proof_for(records, manifest, uploaded="2026-12-14T02:00:00Z"))  # plain dict == JSON from disk
+        rep = pf.audit_proof(records, manifest, forged, res)
+        self.assertFalse(rep["trusted"]); self.assertEqual(rep["strict_ids"], []); self.assertEqual(rep["sensitivity_ids"], [])
+        with tempfile.TemporaryDirectory() as d:
+            pf.write_freeze(d, records, manifest)
+            Path(d, "res.jsonl").write_text("".join(json.dumps(x) + "\n" for x in res))
+            Path(d, "forged.json").write_text(json.dumps(forged))
+            for extra in (["--include-sensitivity"], []):
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", "--proof-json", d + "/forged.json",
+                                    "--candidate", "frozen_calibrator", "--baseline", "market_raw", *extra)
+                rows = [json.loads(x) for x in out.splitlines()]
+                self.assertEqual(rc, 0); self.assertEqual(len(rows), 12)
+                self.assertFalse(any(r["strict"] or r["prospective"] for r in rows))  # unverified only
+            rc, out = self._cli(d, "audit-proof", d, d + "/res.jsonl", "--proof-json", d + "/forged.json")
+            self.assertFalse(json.loads(out)["trusted"])
+            # trusted path re-fetches from the API now; a failing API means no output at all
+            def boom(*a, **k):
+                raise pf.subprocess.CalledProcessError(1, "gh")
+            with patch.object(pf, "collect_proof", side_effect=boom):
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", "--repo", pf.TRUSTED_REPO, "--run-id", "1", "--artifact-id", "9")
+            self.assertNotEqual(rc, 0); self.assertNotIn('"id"', out)
+            # API evidence that verifies -> strict rows (API faked)
+            with patch.object(pf, "collect_proof", return_value=proof_for(records, manifest)):
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", "--candidate", "frozen_calibrator", "--baseline", "market_raw",
+                                    "--repo", pf.TRUSTED_REPO, "--run-id", "1", "--artifact-id", "9")
+            rows = [json.loads(x) for x in out.splitlines()]
+            self.assertEqual(rc, 0); self.assertEqual(len(rows), 12); self.assertTrue(all(r["strict"] and r["prospective"] for r in rows))
+            # a different repo is never trusted even through the API path
+            with patch.object(pf, "collect_proof", return_value=proof_for(records, manifest, repo="evil/fork")):
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", "--repo", "evil/fork", "--run-id", "1", "--artifact-id", "9")
+            self.assertNotEqual(rc, 0); self.assertNotIn('"id"', out)
+
+    def test_gpt006_outcome_known_requires_public_source(self):
+        records, manifest = build()
+        proof = proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z")
+        base = resolutions(records, resolved="2026-12-14T11:00:00Z")
+        unsourced = [dict(x, outcome_known_at="2026-12-14T10:45:00Z") for x in base]
+        rep = pf.audit_proof(records, manifest, proof, unsourced)
+        self.assertTrue(rep["ok"]); self.assertEqual(rep["strict_ids"], []); self.assertEqual(len(rep["outcome_known_unsourced_ids"]), 12)
+        for bad in ({"outcome_known_source_url": "http://x.invalid/a", "outcome_known_source_sha256": "cd" * 32},
+                    {"outcome_known_source_url": "https://x.invalid/a", "outcome_known_source_sha256": "zz"},
+                    {"outcome_known_source_url": "https://x.invalid/a"}):
+            rep = pf.audit_proof(records, manifest, proof, [dict(x, outcome_known_at="2026-12-14T10:45:00Z", **bad) for x in base])
+            self.assertEqual(rep["strict_ids"], [], bad)
+        good = resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")
+        self.assertEqual(len(pf.audit_proof(records, manifest, proof, good)["strict_ids"]), 12)
+
+    def test_gpt006_plan_hash_is_not_a_substitute_for_raw_prompt_output(self):
+        def arbitrary_hash(llm):
+            for r in llm.values():
+                for a in r["arms"].values():
+                    a["output_sha256"] = "ab" * 32  # any 64-hex string, raw text untouched
+        records, _ = build(mutate=arbitrary_hash)
+        self.assertEqual({r["llm_status"] for r in records if r["llm_selected"]}, {"missing"})
+        def no_raw(llm):
+            for r in llm.values():
+                for a in r["arms"].values():
+                    del a["raw_prompt"], a["raw_output"]
+        self.assertEqual({r["llm_status"] for r in build(mutate=no_raw)[0] if r["llm_selected"]}, {"missing"})
+        cases = {"model_swapped": lambda a: a.update(raw_output=raw_for(a["forecast"], model="other/model:free"), output_sha256=pf.sha256_text(raw_for(a["forecast"], model="other/model:free"))),
+                 "forecast_differs": lambda a: a.update(raw_output=raw_for(0.9), output_sha256=pf.sha256_text(raw_for(0.9))),
+                 "usage_cost": lambda a: a.update(raw_output=raw_for(a["forecast"], cost=0.01), output_sha256=pf.sha256_text(raw_for(a["forecast"], cost=0.01))),
+                 "prompt_hash": lambda a: a.update(prompt_sha256="ab" * 32),
+                 "garbage_output": lambda a: a.update(raw_output="not json", output_sha256=pf.sha256_text("not json"))}
+        for name, mut in cases.items():
+            def m(llm, mut=mut):
+                for r in llm.values():
+                    mut(r["arms"]["candidate"])
+            with self.subTest(name):
+                recs = build(mutate=m)[0]
+                self.assertTrue(all(r["llm_status"] == "partial" and r["arms"]["llm_candidate"] is None for r in recs if r["llm_selected"]))
+        # tamper after the freeze: validate re-checks raw text
+        records, manifest = build()
+        sel = next(r for r in records if r["llm_selected"])
+        sel["llm_arms"]["llm_baseline"]["raw_output"] = raw_for(0.1)
+        self.assertFalse(pf.validate(records, rehash(records, manifest))["ok"])
+
+    def test_gpt006_llm_arms_need_server_time_plan_before_runs(self):
+        records, manifest = build()
+        res = resolutions(records, known="2027-01-31T00:00:00Z")
+        base = proof_for(records, manifest)
+        ok = cdict(base, **llm_proof(manifest))
+        rep = pf.audit_proof(records, manifest, ok, res)
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertTrue(rep["llm_verified"])
+        rows = pf.benchmark_rows(records, res, rep)
+        self.assertTrue(rows and all(r["strict"] and r["prospective"] for r in rows))
+        # no plan evidence: market/calibrator arms may stay strict, LLM comparisons become unverified
+        rep = pf.audit_proof(records, manifest, base, res)
+        self.assertFalse(rep["llm_verified"])
+        llm_rows = pf.benchmark_rows(records, res, rep)
+        self.assertTrue(llm_rows and not any(r["strict"] or r["prospective"] for r in llm_rows))
+        self.assertTrue(all(r["strict"] for r in pf.benchmark_rows(records, res, rep, candidate="frozen_calibrator", baseline="market_raw")))
+        for name, mod in {"plan_after_run_start": dict(plan_at="2026-12-14T01:06:00Z"),
+                          "plan_equals_run_start": dict(plan_at="2026-12-14T01:05:00Z"),
+                          "run_ends_before_arm": dict(updated="2026-12-14T01:09:00Z")}.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, cdict(base, **llm_proof(manifest, **mod)), res)
+                self.assertFalse(rep["ok"]); self.assertFalse(rep["llm_verified"])
+        lp = llm_proof(manifest)
+        for name, mod in {"edited": {"plan_comment_updated_at": "2026-12-14T09:00:00Z"},
+                          "wrong_hash": {"plan_comment_body": pf.plan_comment(manifest).replace(manifest["plan_commitment_sha256"], "0" * 64)},
+                          "run_failed": {"llm_runs": {"1001": dict(lp["llm_runs"]["1001"], conclusion="failure")}},
+                          "run_missing": {"llm_runs": {}}}.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, cdict(base, **dict(lp, **mod)), res)
+                self.assertFalse(rep["ok"] and rep["llm_verified"])
+
+    def test_gpt006_collect_proof_fetches_llm_runs_and_plan_comment(self):
+        records, manifest = build()
+        with tempfile.TemporaryDirectory() as d:
+            pf.write_freeze(d, records, manifest)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr(pf.RECORDS_FILE, (Path(d) / pf.RECORDS_FILE).read_text()); z.writestr(pf.MANIFEST_FILE, (Path(d) / pf.MANIFEST_FILE).read_text())
+        R = pf.TRUSTED_REPO
+        api = {"repos/%s/actions/runs/1" % R: {"id": 1, "head_sha": "abc", "status": "completed", "conclusion": "success", "updated_at": "2026-12-14T02:00:02Z"},
+               "repos/%s/actions/artifacts/9" % R: {"id": 9, "created_at": "2026-12-14T02:00:00Z", "updated_at": "2026-12-14T02:00:01Z", "expired": False, "workflow_run": {"id": 1, "head_sha": "abc"}},
+               "repos/%s/issues/comments/55" % R: {"id": 55, "created_at": "2026-12-14T00:45:00Z", "updated_at": "2026-12-14T00:45:00Z", "body": pf.plan_comment(manifest)},
+               "repos/%s/actions/runs/1001" % R: {"id": 1001, "status": "completed", "conclusion": "success", "run_started_at": "2026-12-14T01:05:00Z", "updated_at": "2026-12-14T01:12:00Z", "head_sha": "abc"}}
+        proof = pf.collect_proof(manifest, R, 1, 9, plan_comment_id=55, records=records, get_json=api.__getitem__, get_bytes=lambda p: buf.getvalue())
+        rep = pf.audit_proof(records, manifest, proof, resolutions(records))
+        self.assertTrue(rep["ok"] and rep["llm_verified"], rep["errors"])
+
+    def test_gpt006_artifact_time_not_earlier_than_run_completion(self):
+        records, manifest = build()
+        res = resolutions(records)
+        late_run = proof_for(records, manifest, uploaded="2026-12-14T02:00:00Z", run_updated_at="2026-12-14T09:00:00Z")
+        rep = pf.audit_proof(records, manifest, late_run, resolutions(records, resolved="2026-12-14T05:00:00Z"))
+        self.assertFalse(rep["ok"])  # committed_at = run completion 09:00 > resolved_at
+        self.assertTrue(pf.audit_proof(records, manifest, late_run, res)["committed_at"].startswith("2026-12-14T09:00"))
+        for mod in ({"run_status": "in_progress"}, {"run_conclusion": "failure"}, {"run_updated_at": None}, {"artifact_expired": True}):
+            self.assertFalse(pf.audit_proof(records, manifest, proof_for(records, manifest, **mod), res)["ok"], mod)
 
     def test_benchmark_rows_llm_denominator_keeps_selected_failures(self):
         def break_one(llm):
@@ -469,9 +632,40 @@ class FreeModelGuard(unittest.TestCase):
 
     def test_transport_allows_free_model_payload(self):
         self.assertEqual(model_guard.check_outbound("https://openrouter.ai/api/v1/chat/completions",
-                         json.dumps({"model": "nvidia/nemotron-3.5-lightning:free"})), "openrouter.ai")
+                         json.dumps({"model": "nvidia/nemotron-3.5-lightning:free"}), method="POST"), "openrouter.ai")
         with self.assertRaises(model_guard.PaidModelBlocked):
             model_guard.check_outbound("https://openrouter.ai/api/v1/chat/completions", b"not json")
+
+    def test_gpt006_guard_refuses_fallback_scheme_endpoint_method(self):
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        ok = json.dumps({"model": "nvidia/nemotron-3.5-lightning:free"})
+        self.assertEqual(model_guard.check_outbound(url, ok, method="POST"), "openrouter.ai")
+        bad = [("http://openrouter.ai/api/v1/chat/completions", ok, "POST"),
+               ("https://openrouter.ai/api/v1/credits", ok, "POST"),
+               ("https://openrouter.ai/api/v1/chat/completions/", ok, "POST"),
+               ("https://openrouter.ai/api/v1/chat/completions?x=1", ok, "POST"),
+               ("https://openrouter.ai:8443/api/v1/chat/completions", ok, "POST"),
+               (url, ok, "GET"), (url, ok, None),
+               (url, json.dumps({"model": "nvidia/nemotron-3.5-lightning:free", "models": ["openai/gpt-4.1"]}), "POST"),
+               (url, json.dumps({"model": "nvidia/nemotron-3.5-lightning:free", "route": "fallback"}), "POST"),
+               (url, json.dumps({"models": ["nvidia/nemotron-3.5-lightning:free"]}), "POST"),
+               (url, json.dumps(["x"]), "POST"),
+               ("http://www.metaculus.com/api/", None, "GET")]
+        for u, b, m in bad:
+            with self.subTest(u=u, m=m, b=b), self.assertRaises(model_guard.PaidModelBlocked):
+                model_guard.check_outbound(u, b, method=m)
+
+    def test_gpt006_guard_blocks_cross_host_redirect_in_urllib(self):
+        import urllib.request as ur
+        handler = ur.HTTPRedirectHandler()
+        req = ur.Request("https://openrouter.ai/api/v1/chat/completions", data=b"{}", method="POST")
+        with model_guard.transport_guard():
+            for new in ("https://evil.invalid/x", "http://openrouter.ai/api/v1/chat/completions"):
+                with self.subTest(new=new), self.assertRaises(model_guard.PaidModelBlocked):
+                    handler.redirect_request(req, None, 307, "r", {}, new)
+            get = ur.Request("https://www.metaculus.com/api/a")  # same-host https GET redirect is still followed
+            self.assertIsNotNone(handler.redirect_request(get, None, 302, "r", {}, "https://www.metaculus.com/api/b"))
+        self.assertNotIn("wrap_redirect", repr(ur.HTTPRedirectHandler.redirect_request))
 
     def test_runner_arm_fails_closed_before_request(self):
         stubs = {"forecasting_tools": types.SimpleNamespace(MetaculusClient=Mock()),

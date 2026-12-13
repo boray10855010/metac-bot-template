@@ -22,14 +22,26 @@ Order of commitments:
              committed_before_outcome_known     : committed_at < outcome_known_at (strict main analysis)
              outcome_known_at unknown -> sensitivity analysis only.
 
+GPT-006 additions (limits stated plainly):
+  * Strict/prospective output requires evidence re-fetched from the GitHub API in-process (CollectedProof, repo pinned to
+    TRUSTED_REPO). Any JSON file (--proof-json) is reported as "unverified" and can never yield strict rows.
+  * Artifact time = max(artifact created/updated, run updated_at) of a completed+successful run (conservative).
+  * LLM arms: raw prompt/output are stored in the records (hash- and content-checked: model, forecast, usage cost 0);
+    server-time ordering needs an unedited plan comment ("plan-comment") created before every arm's Actions run started.
+    Otherwise llm_verified=False and LLM comparisons are exploratory. NOT proven offline: that the stored raw text was
+    really produced by that run/model (needs the run's own artifact/logs) - open item.
+  * outcome_known_at counts only with an https source URL + sha256 of the archived page; the code cannot fetch or
+    authenticate that source, so a human must check strict rows (outcome_known_note in the audit).
+
 CLI:
     python -m praxis.prospective_freeze plan CANDIDATES.jsonl CONFIG.json
     python -m praxis.prospective_freeze build CANDIDATES.jsonl CONFIG.json OUTDIR [--llm LLM.jsonl] [--plan-sha256 HEX]
     python -m praxis.prospective_freeze validate OUTDIR
     python -m praxis.prospective_freeze proof-comment OUTDIR
-    python -m praxis.prospective_freeze collect-proof OUTDIR --repo O/R --run-id N --artifact-id N [--comment-id N]
-    python -m praxis.prospective_freeze audit-proof OUTDIR PROOF.json RESOLUTIONS.jsonl
-    python -m praxis.prospective_freeze benchmark-rows OUTDIR RESOLUTIONS.jsonl (--proof PROOF.json | --allow-unproven)
+    python -m praxis.prospective_freeze plan-comment OUTDIR
+    python -m praxis.prospective_freeze collect-proof OUTDIR --repo O/R --run-id N --artifact-id N [--comment-id N] [--plan-comment-id N]
+    python -m praxis.prospective_freeze audit-proof OUTDIR RESOLUTIONS.jsonl (API args as collect-proof | --proof-json F)
+    python -m praxis.prospective_freeze benchmark-rows OUTDIR RESOLUTIONS.jsonl (API args | --proof-json F | --allow-unproven)
         [--include-sensitivity] [--candidate llm_candidate --reference market_raw --baseline llm_baseline]
 """
 import argparse
@@ -56,7 +68,15 @@ MANIFEST_FILE = "freeze_manifest.json"
 STOPWORDS = frozenset("will the and for with from that this than what when which before after into over under "
                       "about there their they been have more less least most does into than year years month "
                       "week day end by of in on to at be a an or is it as".split())
-RESOLUTION_KEYS = {"question_id", "outcome", "resolved_at", "outcome_known_at", "resolution_source", "recorded_at"}
+RESOLUTION_KEYS = {"question_id", "outcome", "resolved_at", "outcome_known_at", "resolution_source", "recorded_at",
+                   "outcome_known_source_url", "outcome_known_source_sha256"}
+TRUSTED_REPO = "boray10855010/metac-bot-template"
+PLAN_LINE_PREFIX = "PRAXIS-PLAN"
+
+
+class CollectedProof(dict):
+    """Marker type: a proof dict produced in-process by collect_proof() from GitHub API responses.
+    JSON read from disk is a plain dict and can never be a CollectedProof, so it is never trusted."""
 HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -168,11 +188,46 @@ def eligibility(c):
     return None
 
 
+def parse_raw_response(raw_output):
+    """Parse a raw chat-completions response text -> (model, usage, forecast). Raises ValueError if malformed."""
+    data = json.loads(raw_output)
+    if not isinstance(data, dict):
+        raise ValueError("raw_output is not a JSON object")
+    content = data["choices"][0]["message"]["content"]
+    out = json.loads(content)
+    return data.get("model"), data.get("usage"), out.get("forecast")
+
+
+def raw_problem(a):
+    """Why the stored raw prompt/output do not back the arm's claims (None if consistent).
+    Consistency only: it shows the claims were derived from the stored text, not that a model wrote that text
+    (that needs the trusted run; see audit_proof llm_verified)."""
+    prompt, out = a.get("raw_prompt"), a.get("raw_output")
+    if not isinstance(prompt, str) or not prompt or not isinstance(out, str) or not out:
+        return "missing_raw_prompt_or_output"
+    if sha256_text(prompt) != a.get("prompt_sha256"):
+        return "prompt_hash_mismatch"
+    if sha256_text(out) != a.get("output_sha256"):
+        return "output_hash_mismatch"
+    try:
+        model, usage, forecast = parse_raw_response(out)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return "raw_output_unparseable"
+    if model != a.get("model") or forecast != a.get("forecast"):
+        return "raw_output_model_or_forecast_mismatch"
+    if not isinstance(usage, dict) or type(usage.get("cost")) not in (int, float) or usage["cost"] != 0:
+        return "raw_usage_missing_or_nonzero_cost"
+    if usage.get("prompt_tokens") is not None and type(usage["prompt_tokens"]) is not int:
+        return "raw_usage_malformed"
+    return None
+
+
 def arm_evidence(arm, result, forecast_at, snapshot_sha):
     """Return (forecast, evidence dict, status). Anything unprovable is not 'ok'."""
     a = (result or {}).get("arms", {}).get(arm) or {}
     ev = {"status": "missing", "model": a.get("model"), "cost_usd": a.get("cost_usd"), "run_id": a.get("run_id"),
-          "output_sha256": a.get("output_sha256"), "completed_at": a.get("completed_at")}
+          "output_sha256": a.get("output_sha256"), "completed_at": a.get("completed_at"),
+          "prompt_sha256": a.get("prompt_sha256"), "raw_prompt": a.get("raw_prompt"), "raw_output": a.get("raw_output")}
     if not a:
         return None, ev, "missing"
     reason = None
@@ -189,6 +244,8 @@ def arm_evidence(arm, result, forecast_at, snapshot_sha):
             reason = "missing_output_hash"
         elif ts(a["completed_at"]) < ts(forecast_at):
             reason = "completed_before_forecast_at"
+        elif raw_problem(a):
+            reason = raw_problem(a)
         else:
             assert_model_allowed(a.get("model"))
     except PaidModelBlocked:
@@ -289,6 +346,12 @@ def proof_comment(manifest):
                manifest["record_count"], manifest["llm_selected"], manifest["max_forecast_at"]))
 
 
+def plan_comment(manifest):
+    """Line to publish (PR/issue comment) BEFORE any LLM run; GitHub stamps created_at server-side."""
+    return "%s %s freeze_id=%s plan_commitment_sha256=%s" % (PLAN_LINE_PREFIX, SCHEMA_VERSION, manifest["freeze_id"],
+                                                          manifest["plan_commitment_sha256"])
+
+
 def write_freeze(outdir, records, manifest):
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
@@ -372,6 +435,8 @@ def validate(records, manifest, raw_text=None):
                     assert_model_allowed(e.get("model"))
                     if ts(e["completed_at"]) < ts(r["forecast_at"]):
                         problem = "completed before forecast_at"
+                    elif raw_problem(dict(e, forecast=v)):
+                        problem = raw_problem(dict(e, forecast=v))
                 except (PaidModelBlocked, KeyError, ValueError):
                     problem = "model or completion time invalid"
             if problem:
@@ -394,15 +459,19 @@ def _gh_bytes(path):
     return subprocess.run(["gh", "api", path], check=True, capture_output=True).stdout
 
 
-def collect_proof(manifest_obj, repo, run_id, artifact_id, comment_id=None, get_json=_gh_json, get_bytes=_gh_bytes):
+def collect_proof(manifest_obj, repo, run_id, artifact_id, comment_id=None, get_json=_gh_json, get_bytes=_gh_bytes,
+                  plan_comment_id=None, records=None):
     """Read the evidence from the GitHub API (injectable for tests). Stores what the API returned."""
     run = get_json("repos/%s/actions/runs/%s" % (repo, run_id))
     art = get_json("repos/%s/actions/artifacts/%s" % (repo, artifact_id))
-    proof = {"repo": repo, "run_id": str(run["id"]), "head_sha": run["head_sha"], "artifact_id": str(art["id"]),
+    proof = CollectedProof(repo=repo, run_id=str(run["id"]), head_sha=run["head_sha"], artifact_id=str(art["id"]),
+                           run_status=run.get("status"), run_conclusion=run.get("conclusion"),
+                           run_updated_at=run.get("updated_at"))
+    proof.update({
              "artifact_run_id": str((art.get("workflow_run") or {}).get("id")),
              "artifact_head_sha": (art.get("workflow_run") or {}).get("head_sha"),
              "artifact_expired": bool(art.get("expired")),
-             "artifact_uploaded_at": max(art["created_at"], art.get("updated_at") or art["created_at"], key=ts)}
+             "artifact_uploaded_at": max(art["created_at"], art.get("updated_at") or art["created_at"], key=ts)})
     with zipfile.ZipFile(io.BytesIO(get_bytes("repos/%s/actions/artifacts/%s/zip" % (repo, artifact_id)))) as z:
         names = {n.rsplit("/", 1)[-1]: n for n in z.namelist()}
         records_raw = z.read(names[RECORDS_FILE]).decode("utf-8")
@@ -413,6 +482,21 @@ def collect_proof(manifest_obj, repo, run_id, artifact_id, comment_id=None, get_
         c = get_json("repos/%s/issues/comments/%s" % (repo, comment_id))
         proof.update({"comment_id": str(c["id"]), "comment_created_at": c["created_at"],
                       "comment_updated_at": c.get("updated_at"), "comment_body": c.get("body", "")})
+    if plan_comment_id:
+        c = get_json("repos/%s/issues/comments/%s" % (repo, plan_comment_id))
+        proof.update({"plan_comment_id": str(c["id"]), "plan_comment_created_at": c["created_at"],
+                      "plan_comment_updated_at": c.get("updated_at"), "plan_comment_body": c.get("body", "")})
+    runs = {}
+    for r in records or []:
+        for ev in (r.get("llm_arms") or {}).values():
+            rid = (ev or {}).get("run_id")
+            if rid is not None and str(rid).isdigit() and str(rid) not in runs:
+                lr = get_json("repos/%s/actions/runs/%s" % (repo, rid))
+                runs[str(rid)] = {"status": lr.get("status"), "conclusion": lr.get("conclusion"),
+                                  "run_started_at": lr.get("run_started_at"), "updated_at": lr.get("updated_at"),
+                                  "head_sha": lr.get("head_sha")}
+    if runs:
+        proof["llm_runs"] = runs
     return proof
 
 
@@ -425,14 +509,22 @@ def verified_times(proof, manifest):
             why = "artifact evidence incomplete"
         elif proof.get("artifact_run_id") != str(proof["run_id"]) or proof.get("artifact_head_sha") != proof["head_sha"]:
             why = "artifact run/head does not match proof run/head"
+        elif proof.get("repo") != TRUSTED_REPO:
+            why = "repo %r is not the trusted repo" % (proof.get("repo"),)
+        elif proof.get("run_status") != "completed" or proof.get("run_conclusion") != "success" or not proof.get("run_updated_at"):
+            why = "run not completed/successful (upload completion not established)"
+        elif proof.get("artifact_expired"):
+            why = "artifact expired (content cannot be re-verified)"
         elif proof.get("artifact_records_sha256") != manifest.get("records_sha256"):
             why = "artifact content digest != manifest records_sha256"
         elif proof.get("artifact_manifest_sha256") != manifest_sha256(manifest):
             why = "artifact manifest digest != manifest"
         else:
             try:
-                times["artifact"] = ts(proof["artifact_uploaded_at"])
-            except ValueError:
+                # conservative: never earlier than the run's completion (artifact created/updated alone does not
+                # prove the upload finished)
+                times["artifact"] = max(ts(proof["artifact_uploaded_at"]), ts(proof["run_updated_at"]))
+            except (ValueError, TypeError):
                 why = "artifact_uploaded_at unparseable"
         if why:
             bad.append("artifact rejected: " + why)
@@ -441,6 +533,8 @@ def verified_times(proof, manifest):
         lines = [x.strip() for x in str(proof.get("comment_body") or "").splitlines()]
         if not proof.get("comment_id"):
             why = "comment_id missing"
+        elif proof.get("repo") != TRUSTED_REPO:
+            why = "repo is not the trusted repo"
         elif proof_comment(manifest) not in lines:
             why = "comment body lacks the exact proof line for this manifest"
         elif not proof.get("comment_updated_at") or proof["comment_updated_at"] != proof.get("comment_created_at"):
@@ -464,6 +558,49 @@ def committed_at(proof, manifest):
     return min(times.values())
 
 
+def llm_run_verification(records, manifest, proof, trusted):
+    """(ok, reasons). LLM arms are server-time verified only when (a) proof came from collect_proof, (b) an unedited
+    plan comment carrying this plan hash was created BEFORE (c) every arm's GitHub Actions run started, and each such
+    run is completed+successful and finished no earlier than the arm's completed_at. No LLM arms -> (True, [])."""
+    arms = [(r["question_id"], a, e) for r in records for a, e in (r.get("llm_arms") or {}).items() if (e or {}).get("status") == "ok"]
+    if not arms:
+        return True, []
+    why = []
+    if not trusted:
+        return False, ["proof not collected from the API in-process"]
+    lines = [x.strip() for x in str(proof.get("plan_comment_body") or "").splitlines()]
+    plan_at = None
+    if not proof.get("plan_comment_id"):
+        why.append("no plan comment evidence")
+    elif proof.get("repo") != TRUSTED_REPO:
+        why.append("repo is not the trusted repo")
+    elif plan_comment(manifest) not in lines:
+        why.append("plan comment lacks exact plan line for this manifest")
+    elif not proof.get("plan_comment_updated_at") or proof["plan_comment_updated_at"] != proof.get("plan_comment_created_at"):
+        why.append("plan comment edited or edit state unknown")
+    else:
+        try:
+            plan_at = ts(proof["plan_comment_created_at"])
+        except (ValueError, TypeError):
+            why.append("plan_comment_created_at unparseable")
+    runs = proof.get("llm_runs") or {}
+    for q, a, e in arms:
+        run = runs.get(str(e.get("run_id")))
+        if not run:
+            why.append("%s/%s: run %r not fetched from API" % (q, a, e.get("run_id")))
+            continue
+        try:
+            if run.get("status") != "completed" or run.get("conclusion") != "success":
+                why.append("%s/%s: run not completed successfully" % (q, a))
+            elif plan_at is not None and not plan_at < ts(run["run_started_at"]):
+                why.append("%s/%s: run started before plan commitment was published" % (q, a))
+            elif ts(e["completed_at"]) > ts(run["updated_at"]):
+                why.append("%s/%s: arm completed_at later than run completion" % (q, a))
+        except (KeyError, ValueError, TypeError):
+            why.append("%s/%s: run timestamps unreadable" % (q, a))
+    return not why, sorted(set(why))
+
+
 def audit_proof(records, manifest, proof, resolutions, raw_text=None):
     report = validate(records, manifest, raw_text)
     errors = list(report["errors"])
@@ -473,6 +610,10 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
     except ValueError as exc:
         errors.append(str(exc))
     by_id = {r["question_id"]: r for r in records}
+    trusted = isinstance(proof, CollectedProof)
+    llm_ok, llm_why = llm_run_verification(records, manifest, proof, trusted)
+    if llm_why and any(proof.get(k) for k in ("plan_comment_id", "plan_comment_body", "llm_runs")):
+        errors.extend("LLM evidence rejected: " + w for w in llm_why)  # provided but failing -> fail closed
     for r in records:
         for a, e in (r.get("llm_arms") or {}).items():
             try:
@@ -480,7 +621,7 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
                     errors.append("%s: %s completed after committed_at" % (r["question_id"], a))
             except (KeyError, ValueError):
                 errors.append("%s: %s completion time unreadable" % (r["question_id"], a))
-    seen, status = set(), {}
+    seen, status, unsourced = set(), {}, []
     for res in resolutions:
         q = res.get("question_id")
         if set(res) - RESOLUTION_KEYS:
@@ -504,7 +645,12 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
             status[q] = "rejected"
             continue
         status[q] = "committed_before_resolution"
-        if res.get("outcome_known_at"):
+        src, src_hash = str(res.get("outcome_known_source_url") or ""), res.get("outcome_known_source_sha256")
+        sourced = urlsplit(src).scheme == "https" and bool(urlsplit(src).hostname) \
+            and isinstance(src_hash, str) and bool(HEX64.fullmatch(src_hash))
+        if res.get("outcome_known_at") and not sourced:
+            unsourced.append(q)  # self-declared date with no checkable public source -> sensitivity only
+        elif res.get("outcome_known_at"):
             try:
                 known = ts(res["outcome_known_at"])
                 if known > resolved:
@@ -518,9 +664,17 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
                 errors.append("%s: outcome_known_at unparseable" % q)
                 status[q] = "rejected"
     strict = sorted(q for q, s in status.items() if s == "committed_before_outcome_known")
-    return {"ok": not errors, "errors": errors, "committed_at": commit.isoformat() if commit else None,
+    sens = sorted(q for q, s in status.items() if s == "committed_before_resolution")
+    if not trusted:  # offline JSON is never evidence: nothing is strict, everything is unverified
+        status = {q: "unverified" for q in status}
+        strict, sens = [], []
+    return {"ok": not errors, "errors": errors, "trusted": trusted, "committed_at": commit.isoformat() if commit else None,
+            "llm_verified": bool(trusted and llm_ok), "llm_unverified_reasons": llm_why,
+            "outcome_known_unsourced_ids": sorted(unsourced),
+            "outcome_known_note": "strict rows still rely on a human check that outcome_known_source_url/sha256 shows the "
+                                  "stated public time; the code cannot fetch or authenticate that source offline",
             "resolved": len(seen), "records": len(records), "proof_status": status,
-            "strict_ids": strict, "sensitivity_ids": sorted(q for q, s in status.items() if s == "committed_before_resolution")}
+            "strict_ids": strict, "sensitivity_ids": sens}
 
 
 def benchmark_rows(records, resolutions, audit=None, candidate="llm_candidate", reference="market_raw",
@@ -528,9 +682,11 @@ def benchmark_rows(records, resolutions, audit=None, candidate="llm_candidate", 
     """Rows compatible with praxis/benchmark.py and praxis/power_analysis.py (resolved only).
     prospective=True only when a successful audit_proof report is supplied. LLM comparisons use the
     pre-selected subset only; selected-but-failed questions stay as rows with a None arm (kept in the denominator)."""
-    proven = bool(audit and audit.get("ok"))
-    status = (audit or {}).get("proof_status", {})
+    proven = bool(audit and audit.get("ok") and audit.get("trusted"))
+    status = (audit or {}).get("proof_status", {}) if proven else {}
     uses_llm = any(a in LLM_ARMS for a in (candidate, baseline, reference))
+    if proven and uses_llm and not audit.get("llm_verified"):
+        proven, status = False, {}  # LLM arms are not server-time verified: exploratory only
     res = {x["question_id"]: x for x in resolutions}
     rows = []
     for r in records:
@@ -547,12 +703,32 @@ def benchmark_rows(records, resolutions, audit=None, candidate="llm_candidate", 
                      "baseline": r["arms"][baseline], "candidate": r["arms"][candidate], "reference": r["arms"][reference],
                      "llm_selected": r["llm_selected"], "llm_status": r["llm_status"],
                      "prospective": proven, "strict": strict,
-                     "proof_status": status.get(q, "unproven") if proven else "unproven"})
+                     "proof_status": status.get(q, "unproven") if proven else "unverified"})
     return rows
 
 
 def _jsonl(path):
     return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def _proof_args(sp):
+    """Trusted: --repo/--run-id/--artifact-id re-fetch evidence from the GitHub API now. --proof-json is an offline
+    file and is only ever reported as unverified."""
+    sp.add_argument("--repo"); sp.add_argument("--run-id"); sp.add_argument("--artifact-id")
+    sp.add_argument("--comment-id"); sp.add_argument("--plan-comment-id")
+    sp.add_argument("--proof-json", help="offline proof file: treated as UNVERIFIED (never strict/prospective)")
+
+
+def _get_proof(args, manifest, records):
+    """Return a proof object or None. API arguments win; they are fetched fresh, never read from disk."""
+    if args.run_id or args.artifact_id or args.repo:
+        if not (args.repo and args.run_id and args.artifact_id):
+            raise ValueError("--repo, --run-id and --artifact-id are all required to re-fetch API evidence")
+        return collect_proof(manifest, args.repo, args.run_id, args.artifact_id, args.comment_id,
+                             plan_comment_id=args.plan_comment_id, records=records)
+    if args.proof_json:
+        return json.loads(Path(args.proof_json).read_text(encoding="utf-8"))
+    return None
 
 
 def main(argv=None):
@@ -565,9 +741,11 @@ def main(argv=None):
     c = sub.add_parser("proof-comment"); c.add_argument("outdir")
     cp = sub.add_parser("collect-proof"); cp.add_argument("outdir"); cp.add_argument("--repo", required=True)
     cp.add_argument("--run-id", required=True); cp.add_argument("--artifact-id", required=True); cp.add_argument("--comment-id")
-    a = sub.add_parser("audit-proof"); a.add_argument("outdir"); a.add_argument("proof"); a.add_argument("resolutions")
+    cp.add_argument("--plan-comment-id")
+    sub.add_parser("plan-comment").add_argument("outdir")
+    a = sub.add_parser("audit-proof"); a.add_argument("outdir"); a.add_argument("resolutions"); _proof_args(a)
     m = sub.add_parser("benchmark-rows"); m.add_argument("outdir"); m.add_argument("resolutions")
-    m.add_argument("--proof"); m.add_argument("--allow-unproven", action="store_true"); m.add_argument("--include-sensitivity", action="store_true")
+    _proof_args(m); m.add_argument("--allow-unproven", action="store_true"); m.add_argument("--include-sensitivity", action="store_true")
     for name, default in (("candidate", "llm_candidate"), ("reference", "market_raw"), ("baseline", "llm_baseline")):
         m.add_argument("--" + name, default=default)
     args = p.parse_args(argv)
@@ -591,25 +769,39 @@ def main(argv=None):
         if args.cmd == "proof-comment":
             print(proof_comment(manifest))
             return 0
+        if args.cmd == "plan-comment":
+            print(plan_comment(manifest))
+            return 0
         if args.cmd == "collect-proof":
-            out = collect_proof(manifest, args.repo, args.run_id, args.artifact_id, args.comment_id)
+            out = collect_proof(manifest, args.repo, args.run_id, args.artifact_id, args.comment_id,
+                                plan_comment_id=args.plan_comment_id, records=records)
         elif args.cmd == "validate":
             out = validate(records, manifest, raw)
         elif args.cmd == "audit-proof":
-            out = audit_proof(records, manifest, json.loads(Path(args.proof).read_text(encoding="utf-8")), _jsonl(args.resolutions), raw)
+            try:
+                proof = _get_proof(args, manifest, records)
+            except (ValueError, subprocess.CalledProcessError, OSError) as exc:
+                print(json.dumps({"ok": False, "errors": ["evidence collection failed: %s" % exc]}, indent=2)); return 1
+            if proof is None:
+                print(json.dumps({"ok": False, "errors": ["need API args or --proof-json"]}, indent=2)); return 1
+            out = audit_proof(records, manifest, proof, _jsonl(args.resolutions), raw)
         else:  # benchmark-rows: verify first; print nothing unless verification passes
             res = _jsonl(args.resolutions)
-            if args.proof:
-                audit = audit_proof(records, manifest, json.loads(Path(args.proof).read_text(encoding="utf-8")), res, raw)
+            try:
+                proof = _get_proof(args, manifest, records)
+            except (ValueError, subprocess.CalledProcessError, OSError) as exc:
+                print(json.dumps({"ok": False, "errors": ["evidence collection failed: %s" % exc]}, indent=2)); return 1
+            if proof is not None:
+                audit = audit_proof(records, manifest, proof, res, raw)
             elif args.allow_unproven:
                 audit = validate(records, manifest, raw)
             else:
-                print(json.dumps({"ok": False, "errors": ["--proof required (or --allow-unproven for exploratory, non-prospective rows)"]}, indent=2))
+                print(json.dumps({"ok": False, "errors": ["API evidence args (--repo --run-id --artifact-id) required; --proof-json/--allow-unproven give unverified exploratory rows only"]}, indent=2))
                 return 1
             if not audit["ok"]:
                 print(json.dumps(audit, indent=2, ensure_ascii=False))
                 return 1
-            for row in benchmark_rows(records, res, audit if args.proof else None, args.candidate, args.reference,
+            for row in benchmark_rows(records, res, audit if proof is not None else None, args.candidate, args.reference,
                                       args.baseline, args.include_sensitivity):
                 print(canonical(row))
             return 0

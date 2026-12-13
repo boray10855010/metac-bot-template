@@ -30,6 +30,8 @@ from urllib.parse import urlsplit
 
 FREE_MODEL_ALLOWLIST = frozenset({"nvidia/nemotron-3.5-lightning:free"})
 MODEL_API_HOSTS = frozenset({"openrouter.ai"})
+MODEL_API_PATH = "/api/v1/chat/completions"  # the only model endpoint; method must be POST, scheme https
+FALLBACK_PAYLOAD_KEYS = frozenset({"models", "route"})  # OpenRouter model-fallback / routing controls
 DATA_HOSTS = frozenset({"www.metaculus.com", "metaculus.com", "api.keenable.ai"})
 GUARDED_SOURCES = ("praxis/run_experiment.py",)
 _approved_model_host = contextvars.ContextVar("praxis_approved_model_host", default=None)
@@ -76,6 +78,18 @@ def _host(url):
     return (urlsplit(url).hostname or "").lower().rstrip(".")
 
 
+def _payload_obj(body):
+    if isinstance(body, (bytes, bytearray)):
+        body = bytes(body).decode("utf-8", "replace")
+    if not isinstance(body, str):
+        return None
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _payload_model(body):
     if isinstance(body, (bytes, bytearray)):
         body = bytes(body).decode("utf-8", "replace")
@@ -88,11 +102,25 @@ def _payload_model(body):
     return data.get("model") if isinstance(data, dict) else None
 
 
-def check_outbound(url, body, allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
-    """Decide one outbound HTTP request. Returns the host or raises PaidModelBlocked."""
+def check_outbound(url, body, allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS, method=None):
+    """Decide one outbound HTTP request. Returns the host or raises PaidModelBlocked.
+    Model API: https only, exact endpoint path, POST (method=None means unknown and is refused),
+    a single allowlisted 'model' and no fallback/routing keys ('models', 'route')."""
+    parts = urlsplit(url)
     host = _host(url)
+    if parts.scheme != "https" and (host in MODEL_API_HOSTS or host in data_hosts):
+        raise PaidModelBlocked("Non-HTTPS request refused: %r" % (parts.scheme,))
     if host in MODEL_API_HOSTS:
-        assert_model_allowed(_payload_model(body), allowlist)
+        if parts.path != MODEL_API_PATH or parts.query or parts.port not in (None, 443):
+            raise PaidModelBlocked("Model API endpoint not allowed: %r" % (parts.path,))
+        if (method or "").upper() != "POST":
+            raise PaidModelBlocked("Model API method must be POST, got %r" % (method,))
+        obj = _payload_obj(body)
+        if obj is None:
+            raise PaidModelBlocked("Model API payload is not a JSON object")
+        if FALLBACK_PAYLOAD_KEYS & set(obj):
+            raise PaidModelBlocked("Model fallback/routing keys refused: %s" % sorted(FALLBACK_PAYLOAD_KEYS & set(obj)))
+        assert_model_allowed(obj.get("model"), allowlist)
         return host
     if host in data_hosts:
         return host
@@ -110,15 +138,19 @@ def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
         patches.append((obj, name, original))
         setattr(obj, name, wrapper(original))
 
-    def approve(url, body):
-        host = check_outbound(url, body, allowlist, data_hosts)
+    def approve(url, body, method=None):
+        host = check_outbound(url, body, allowlist, data_hosts, method)
         return _approved_model_host.set(host if host in MODEL_API_HOSTS else None)
 
     def wrap_urllib(original):
         def open(self, fullurl, data=None, *args, **kwargs):
             url = fullurl if isinstance(fullurl, str) else fullurl.full_url
             body = data if data is not None or isinstance(fullurl, str) else fullurl.data
-            token = approve(url, body)
+            method = "POST" if body is not None and isinstance(fullurl, str) else \
+                (fullurl.get_method() if not isinstance(fullurl, str) else "GET")
+            if not isinstance(fullurl, str) and data is not None:
+                method = "POST" if fullurl.get_method() == "GET" else fullurl.get_method()
+            token = approve(url, body, method)
             try:
                 return original(self, fullurl, data, *args, **kwargs)
             finally:
@@ -133,7 +165,7 @@ def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
                     body = request.content
                 except Exception:
                     body = None
-            token = approve(str(request.url), body)
+            token = approve(str(request.url), body, request.method)
             try:
                 return original(self, request, *args, **kwargs)
             finally:
@@ -142,7 +174,7 @@ def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
 
     def wrap_async(original):
         async def send(self, request, *args, **kwargs):
-            token = approve(str(request.url), request.content)
+            token = approve(str(request.url), request.content, request.method)
             try:
                 return await original(self, request, *args, **kwargs)
             finally:
@@ -157,7 +189,15 @@ def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
             raise PaidModelBlocked("DNS for non-allowlisted or unapproved host refused: %r" % (name,))
         return getaddrinfo
 
+    def wrap_redirect(original):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if _host(newurl) != _host(req.full_url) or urlsplit(newurl).scheme != "https":
+                raise PaidModelBlocked("Cross-host or non-HTTPS redirect refused: %r -> %r" % (_host(req.full_url), _host(newurl)))
+            return original(self, req, fp, code, msg, headers, newurl)
+        return redirect_request
+
     try:
+        patch(ur.HTTPRedirectHandler, "redirect_request", wrap_redirect)
         patch(ur.OpenerDirector, "open", wrap_urllib)
         patch(socket, "getaddrinfo", wrap_dns)
         with contextlib.suppress(ImportError):
