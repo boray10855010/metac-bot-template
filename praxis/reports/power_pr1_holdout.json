@@ -1,0 +1,210 @@
+{
+  "source_file": "praxis/data/resolved_binary_benchmark.jsonl@origin/praxis/first-resolved-benchmark (PR #1, commit 9a06bd0d8d1e9e3ff4b4c19d65c1875bb66a2245)",
+  "source_sha256": "439db6126d8004325c3879d76c0c1fc5c2e41f6010f1a9f918ded5aaf7dc95b4",
+  "command": "python -m praxis.power_analysis resolved_binary_benchmark.jsonl --sims 1500 --seed 20261213",
+  "retrospective": true,
+  "model_requests": 0,
+  "cost_usd": 0,
+  "comparator": "reference",
+  "candidate": "candidate",
+  "stats": {
+    "n": 520,
+    "mean": 0.0015183628433192312,
+    "sd": 0.04779302433411436,
+    "iid_se": 0.0020958627629585496,
+    "cluster_se": 0.002095237145228093,
+    "deff": 0.9994030865306036,
+    "event_groups": 301,
+    "max_group_size": 10
+  },
+  "mde": 0.01,
+  "required_n_at_mde": {
+    "iid": 142,
+    "with_deff": 142
+  },
+  "analytic": [
+    {
+      "delta": 0.005,
+      "n": 100,
+      "power_lower_gt_0": 0.2746945326428968,
+      "power_lower_gt_0_and_point": 0.1477394803539459
+    },
+    {
+      "delta": 0.005,
+      "n": 155,
+      "power_lower_gt_0": 0.3660351787674795,
+      "power_lower_gt_0_and_point": 0.09637603353552349
+    },
+    {
+      "delta": 0.005,
+      "n": 300,
+      "power_lower_gt_0": 0.5663855686799156,
+      "power_lower_gt_0_and_point": 0.034990543793290474
+    },
+    {
+      "delta": 0.005,
+      "n": 619,
+      "power_lower_gt_0": 0.8309702366516916,
+      "power_lower_gt_0_and_point": 0.004622484373815627
+    },
+    {
+      "delta": 0.005,
+      "n": 1000,
+      "power_lower_gt_0": 0.9518889031106168,
+      "power_lower_gt_0_and_point": 0.0004693132714268522
+    },
+    {
+      "delta": 0.01,
+      "n": 100,
+      "power_lower_gt_0": 0.6727436522921137,
+      "power_lower_gt_0_and_point": 0.5
+    },
+    {
+      "delta": 0.01,
+      "n": 155,
+      "power_lower_gt_0": 0.8314995768922209,
+      "power_lower_gt_0_and_point": 0.5
+    },
+    {
+      "delta": 0.01,
+      "n": 300,
+      "power_lower_gt_0": 0.9761039571189623,
+      "power_lower_gt_0_and_point": 0.5
+    },
+    {
+      "delta": 0.01,
+      "n": 619,
+      "power_lower_gt_0": 0.9998151834667265,
+      "power_lower_gt_0_and_point": 0.5
+    },
+    {
+      "delta": 0.01,
+      "n": 1000,
+      "power_lower_gt_0": 0.9999996682534343,
+      "power_lower_gt_0_and_point": 0.5
+    },
+    {
+      "delta": 0.02,
+      "n": 100,
+      "power_lower_gt_0": 0.9944551176288019,
+      "power_lower_gt_0_and_point": 0.9817966393050572
+    },
+    {
+      "delta": 0.02,
+      "n": 155,
+      "power_lower_gt_0": 0.9998181202411771,
+      "power_lower_gt_0_and_point": 0.9954057729310994
+    },
+    {
+      "delta": 0.02,
+      "n": 300,
+      "power_lower_gt_0": 0.9999999894832654,
+      "power_lower_gt_0_and_point": 0.9998549962989054
+    },
+    {
+      "delta": 0.02,
+      "n": 619,
+      "power_lower_gt_0": 1.0,
+      "power_lower_gt_0_and_point": 0.999999903377114
+    },
+    {
+      "delta": 0.02,
+      "n": 1000,
+      "power_lower_gt_0": 1.0,
+      "power_lower_gt_0_and_point": 0.9999999999816234
+    }
+  ],
+  "simulated": [
+    {
+      "delta": 0.005,
+      "n": 100,
+      "power_lower_gt_0": 0.2986666666666667,
+      "power_lower_gt_0_and_point": 0.15133333333333332
+    },
+    {
+      "delta": 0.005,
+      "n": 155,
+      "power_lower_gt_0": 0.37733333333333335,
+      "power_lower_gt_0_and_point": 0.098
+    },
+    {
+      "delta": 0.005,
+      "n": 300,
+      "power_lower_gt_0": 0.5653333333333334,
+      "power_lower_gt_0_and_point": 0.02666666666666667
+    },
+    {
+      "delta": 0.005,
+      "n": 619,
+      "power_lower_gt_0": 0.8353333333333334,
+      "power_lower_gt_0_and_point": 0.005333333333333333
+    },
+    {
+      "delta": 0.005,
+      "n": 1000,
+      "power_lower_gt_0": 0.9466666666666667,
+      "power_lower_gt_0_and_point": 0.0006666666666666666
+    },
+    {
+      "delta": 0.01,
+      "n": 100,
+      "power_lower_gt_0": 0.664,
+      "power_lower_gt_0_and_point": 0.496
+    },
+    {
+      "delta": 0.01,
+      "n": 155,
+      "power_lower_gt_0": 0.8293333333333334,
+      "power_lower_gt_0_and_point": 0.506
+    },
+    {
+      "delta": 0.01,
+      "n": 300,
+      "power_lower_gt_0": 0.9713333333333334,
+      "power_lower_gt_0_and_point": 0.496
+    },
+    {
+      "delta": 0.01,
+      "n": 619,
+      "power_lower_gt_0": 0.9986666666666667,
+      "power_lower_gt_0_and_point": 0.48133333333333334
+    },
+    {
+      "delta": 0.01,
+      "n": 1000,
+      "power_lower_gt_0": 1.0,
+      "power_lower_gt_0_and_point": 0.5006666666666667
+    },
+    {
+      "delta": 0.02,
+      "n": 100,
+      "power_lower_gt_0": 0.9906666666666667,
+      "power_lower_gt_0_and_point": 0.9813333333333333
+    },
+    {
+      "delta": 0.02,
+      "n": 155,
+      "power_lower_gt_0": 0.9993333333333333,
+      "power_lower_gt_0_and_point": 0.9953333333333333
+    },
+    {
+      "delta": 0.02,
+      "n": 300,
+      "power_lower_gt_0": 1.0,
+      "power_lower_gt_0_and_point": 1.0
+    },
+    {
+      "delta": 0.02,
+      "n": 619,
+      "power_lower_gt_0": 1.0,
+      "power_lower_gt_0_and_point": 1.0
+    },
+    {
+      "delta": 0.02,
+      "n": 1000,
+      "power_lower_gt_0": 1.0,
+      "power_lower_gt_0_and_point": 1.0
+    }
+  ],
+  "caveat": "SD/DEFF come from the given comparator pair; do not transfer calibrator-vs-market variance to LLM-vs-market."
+}

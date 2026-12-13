@@ -21,3 +21,16 @@ EPISTEME + LOGOS may expose weak justification, while PHENOMENON + ONTOS critiqu
 ## Plan contract
 
 Exactly: id (YYYY-MM-DD plus descriptive slug), hypothesis, modules (1–4 method names), candidate_instruction (max 1500 chars), expected_effect, falsifier, prior_review. Text only; no commands, tool calls or executable code. A plan is an experimental revision, not a validated promotion. Previous results must be reviewed before advancing. If incomplete or inaccessible, report that fact and do not start another run.
+
+## Prospective freeze, free-model guard, power (offline; no model calls)
+- `praxis/prospective_freeze.py`: freeze records (JSONL + manifest) with four same-question slots
+  (`market_raw`, `frozen_calibrator`, `llm_baseline`, `llm_candidate`), pre-registered event clustering
+  (`event-cluster/v1`), fixed-seed LLM subsample, canonical SHA256 commitment, PR/issue proof-comment line,
+  `validate` / `audit-proof` (requires `evidence_max_at <= forecast_at <= committed_at < resolved_at`),
+  and `benchmark-rows` output compatible with `benchmark.py`.
+- `praxis/model_guard.py`: `FREE_MODEL_ALLOWLIST`, static model-ID audit of the runner, and a fail-closed
+  `transport_guard` (urllib/requests/httpx payload check + DNS gate). `run_experiment.py` uses both.
+- `praxis/power_analysis.py`: paired Brier SD, cluster SE/DEFF, required N, and power under
+  "lower bound > 0" vs "lower bound > 0 and point >= MDE". Report on the PR #1 holdout:
+  `praxis/reports/power_pr1_holdout.json` (retrospective; calibrator-vs-market variance only).
+- Tests: `praxis/freeze_acceptance.py`, loaded by `python -m unittest -v praxis.test_acceptance`.
