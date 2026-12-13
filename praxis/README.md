@@ -25,7 +25,7 @@ Exactly: id (YYYY-MM-DD plus descriptive slug), hypothesis, modules (1–4 metho
 ## Prospective freeze, free-model guard, power (offline; no model calls)
 - `praxis/prospective_freeze.py`: freeze records (JSONL + manifest) with four same-question slots
   (`market_raw`, `frozen_calibrator`, `llm_baseline`, `llm_candidate`), pre-registered event clustering
-  (`event-cluster/v1`), fixed-seed LLM subsample, canonical SHA256 commitment, PR/issue proof-comment line,
+  (`event-cluster/v2`), fixed-seed LLM subsample, canonical SHA256 commitment, plan commitment before LLM runs, PR/issue proof-comment line, API-collected proof (collect-proof) and two proof statuses (committed_before_resolution / committed_before_outcome_known),
   `validate` / `audit-proof` (requires `evidence_max_at <= forecast_at <= committed_at < resolved_at`),
   and `benchmark-rows` output compatible with `benchmark.py`.
 - `praxis/model_guard.py`: `FREE_MODEL_ALLOWLIST`, static model-ID audit of the runner, and a fail-closed
