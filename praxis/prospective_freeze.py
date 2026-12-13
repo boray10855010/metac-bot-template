@@ -601,7 +601,45 @@ def llm_run_verification(records, manifest, proof, trusted):
     return not why, sorted(set(why))
 
 
-def audit_proof(records, manifest, proof, resolutions, raw_text=None):
+def llm_output_provenance(records):
+    """(ok, reasons). Raw prompt/response hashes inside the freeze are self-consistent but are not yet bound to the
+    GitHub Actions run's own artifact (run_experiment.py does not emit one; that change awaits user approval), so an
+    LLM output cannot be shown to come from that run. Always (False, reason) while any LLM arm exists."""
+    if not any((e or {}).get("status") == "ok" for r in records for e in (r.get("llm_arms") or {}).values()):
+        return True, []
+    return False, ["LLM outputs not bound to a run-produced raw prompt/response artifact"]
+
+
+REVIEW_KEYS = ("question_id", "source_url", "fetched_sha256", "public_at", "outcome", "reviewer", "reviewed_at", "evidence_ref")
+
+
+def source_review_ok(res, review):
+    """Reasons (empty = accepted) why an independent review record does not upgrade a resolution's outcome source.
+    A review must say: someone obtained the original text of the source themselves (fetched_sha256 equals the sha256
+    stated on the resolution), the source's first public time equals outcome_known_at, the event result it shows equals
+    the resolution outcome, who reviewed it/when, and where the retained evidence lives. All must match; no network."""
+    if not isinstance(review, dict):
+        return ["no independent review record"]
+    why = ["review missing %s" % k for k in REVIEW_KEYS if review.get(k) in (None, "")]
+    if why:
+        return why
+    h = res.get("outcome_known_source_sha256")
+    if review["source_url"] != res.get("outcome_known_source_url") or urlsplit(str(review["source_url"])).scheme != "https":
+        why.append("review source_url differs from resolution or is not https")
+    if not (isinstance(h, str) and HEX64.fullmatch(h) and review["fetched_sha256"] == h):
+        why.append("independently fetched digest differs from the stated digest")
+    if type(review["outcome"]) is not int or review["outcome"] != res.get("outcome"):
+        why.append("event result shown by source differs from resolution outcome")
+    try:
+        if ts(review["public_at"]) != ts(res.get("outcome_known_at")):
+            why.append("source first-public time differs from outcome_known_at")
+        ts(review["reviewed_at"])
+    except (ValueError, TypeError):
+        why.append("review times unreadable")
+    return why
+
+
+def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_reviews=None):
     report = validate(records, manifest, raw_text)
     errors = list(report["errors"])
     commit = None
@@ -612,6 +650,7 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
     by_id = {r["question_id"]: r for r in records}
     trusted = isinstance(proof, CollectedProof)
     llm_ok, llm_why = llm_run_verification(records, manifest, proof, trusted)
+    prov_ok, prov_why = llm_output_provenance(records)
     if llm_why and any(proof.get(k) for k in ("plan_comment_id", "plan_comment_body", "llm_runs")):
         errors.extend("LLM evidence rejected: " + w for w in llm_why)  # provided but failing -> fail closed
     for r in records:
@@ -621,7 +660,8 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
                     errors.append("%s: %s completed after committed_at" % (r["question_id"], a))
             except (KeyError, ValueError):
                 errors.append("%s: %s completion time unreadable" % (r["question_id"], a))
-    seen, status, unsourced = set(), {}, []
+    reviews = {x.get("question_id"): x for x in (source_reviews or []) if isinstance(x, dict)}
+    seen, status, unsourced, source_status = set(), {}, [], {}
     for res in resolutions:
         q = res.get("question_id")
         if set(res) - RESOLUTION_KEYS:
@@ -645,12 +685,16 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
             status[q] = "rejected"
             continue
         status[q] = "committed_before_resolution"
-        src, src_hash = str(res.get("outcome_known_source_url") or ""), res.get("outcome_known_source_sha256")
-        sourced = urlsplit(src).scheme == "https" and bool(urlsplit(src).hostname) \
-            and isinstance(src_hash, str) and bool(HEX64.fullmatch(src_hash))
-        if res.get("outcome_known_at") and not sourced:
-            unsourced.append(q)  # self-declared date with no checkable public source -> sensitivity only
-        elif res.get("outcome_known_at"):
+        if res.get("outcome_known_at"):
+            # Outcome-source status is "unverified" by default: URL shape + a 64-hex string prove nothing. Only a matching
+            # independent review record (trusted proof only) can upgrade it; otherwise the row is sensitivity-only.
+            review = reviews.get(q)
+            why = source_review_ok(res, review) if trusted else ["offline/untrusted proof: sources cannot be verified"]
+            if why:
+                unsourced.append(q)
+                source_status[q] = "unverified"
+                continue
+            source_status[q] = "reviewed"
             try:
                 known = ts(res["outcome_known_at"])
                 if known > resolved:
@@ -669,10 +713,13 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None):
         status = {q: "unverified" for q in status}
         strict, sens = [], []
     return {"ok": not errors, "errors": errors, "trusted": trusted, "committed_at": commit.isoformat() if commit else None,
-            "llm_verified": bool(trusted and llm_ok), "llm_unverified_reasons": llm_why,
+            "llm_run_timing_verified": bool(trusted and llm_ok), "llm_output_provenance_verified": prov_ok,
+            "llm_verified": bool(trusted and llm_ok and prov_ok),  # = both; only this may be called a real LLM main analysis
+            "llm_unverified_reasons": llm_why + prov_why,
             "outcome_known_unsourced_ids": sorted(unsourced),
-            "outcome_known_note": "strict rows still rely on a human check that outcome_known_source_url/sha256 shows the "
-                                  "stated public time; the code cannot fetch or authenticate that source offline",
+            "outcome_source_status": {q: source_status.get(q, "unverified") for q in status},
+            "outcome_known_note": "outcome sources are unverified by default; strict needs an independent review record "
+                                  "(source_reviews) whose digest, public time and event result all match the resolution",
             "resolved": len(seen), "records": len(records), "proof_status": status,
             "strict_ids": strict, "sensitivity_ids": sens}
 
@@ -685,7 +732,7 @@ def benchmark_rows(records, resolutions, audit=None, candidate="llm_candidate", 
     proven = bool(audit and audit.get("ok") and audit.get("trusted"))
     status = (audit or {}).get("proof_status", {}) if proven else {}
     uses_llm = any(a in LLM_ARMS for a in (candidate, baseline, reference))
-    if proven and uses_llm and not audit.get("llm_verified"):
+    if proven and uses_llm and not audit.get("llm_run_timing_verified"):
         proven, status = False, {}  # LLM arms are not server-time verified: exploratory only
     res = {x["question_id"]: x for x in resolutions}
     rows = []
@@ -702,6 +749,7 @@ def benchmark_rows(records, resolutions, audit=None, candidate="llm_candidate", 
                      "resolved_at": x["resolved_at"], "source": r["source"], "event_group": r["event_group"],
                      "baseline": r["arms"][baseline], "candidate": r["arms"][candidate], "reference": r["arms"][reference],
                      "llm_selected": r["llm_selected"], "llm_status": r["llm_status"],
+                     "llm_main_analysis": bool(proven and uses_llm and (audit or {}).get("llm_verified")),
                      "prospective": proven, "strict": strict,
                      "proof_status": status.get(q, "unproven") if proven else "unverified"})
     return rows
@@ -716,7 +764,13 @@ def _proof_args(sp):
     file and is only ever reported as unverified."""
     sp.add_argument("--repo"); sp.add_argument("--run-id"); sp.add_argument("--artifact-id")
     sp.add_argument("--comment-id"); sp.add_argument("--plan-comment-id")
+    sp.add_argument("--source-reviews", help="JSONL of independent outcome-source review records (see source_review_ok); "
+                    "without it every outcome source stays unverified and rows are sensitivity-only")
     sp.add_argument("--proof-json", help="offline proof file: treated as UNVERIFIED (never strict/prospective)")
+
+
+def _reviews(args):
+    return _jsonl(args.source_reviews) if getattr(args, "source_reviews", None) else None
 
 
 def _get_proof(args, manifest, records):
@@ -784,7 +838,7 @@ def main(argv=None):
                 print(json.dumps({"ok": False, "errors": ["evidence collection failed: %s" % exc]}, indent=2)); return 1
             if proof is None:
                 print(json.dumps({"ok": False, "errors": ["need API args or --proof-json"]}, indent=2)); return 1
-            out = audit_proof(records, manifest, proof, _jsonl(args.resolutions), raw)
+            out = audit_proof(records, manifest, proof, _jsonl(args.resolutions), raw, _reviews(args))
         else:  # benchmark-rows: verify first; print nothing unless verification passes
             res = _jsonl(args.resolutions)
             try:
@@ -792,7 +846,7 @@ def main(argv=None):
             except (ValueError, subprocess.CalledProcessError, OSError) as exc:
                 print(json.dumps({"ok": False, "errors": ["evidence collection failed: %s" % exc]}, indent=2)); return 1
             if proof is not None:
-                audit = audit_proof(records, manifest, proof, res, raw)
+                audit = audit_proof(records, manifest, proof, res, raw, _reviews(args))
             elif args.allow_unproven:
                 audit = validate(records, manifest, raw)
             else:

@@ -4,6 +4,8 @@ Loaded by praxis/test_acceptance.py (load_tests) so the existing offline CI comm
 "python -m unittest -v praxis.test_acceptance" runs them without a workflow change.
 The file name does not match test_*.py, so discover does not run them twice.
 """
+import asyncio
+import importlib.util
 import io
 import json
 import math
@@ -102,6 +104,14 @@ def resolutions(records, resolved="2027-01-31T00:00:00Z", known=None, sourced=Tr
     src = {"outcome_known_source_url": "https://example.invalid/public", "outcome_known_source_sha256": "cd" * 32} if sourced else {}
     return [dict({"question_id": r["question_id"], "outcome": i % 2, "resolved_at": resolved},
                  **(dict({"outcome_known_at": known}, **src) if known else {})) for i, r in enumerate(records)]
+
+
+def reviews_for(res, **over):
+    """Independent review records an auditor would retain (fetched the source themselves; digest/time/result all match)."""
+    return [dict({"question_id": x["question_id"], "source_url": x.get("outcome_known_source_url"),
+                  "fetched_sha256": x.get("outcome_known_source_sha256"), "public_at": x["outcome_known_at"],
+                  "outcome": x["outcome"], "reviewer": "independent-reviewer", "reviewed_at": "2027-02-01T00:00:00Z",
+                  "evidence_ref": "reviews/%s.html" % x["question_id"]}, **over) for x in res if x.get("outcome_known_at")]
 
 
 def pr1_calibrate(p, a, b, clip=0.01):  # verbatim formula of PR #1 run_scored_benchmark (CLIP = 0.01)
@@ -225,14 +235,14 @@ class ProspectiveFreeze(unittest.TestCase):
         # outcome public 10:00, committed 10:30, resolved 11:00 -> passes resolved_at check, must NOT be strict
         src = {"outcome_known_source_url": "https://example.invalid/public", "outcome_known_source_sha256": "cd" * 32}
         counter = [dict(x, outcome_known_at="2026-12-14T10:00:00Z", **src) for x in base]
-        rep = pf.audit_proof(records, manifest, proof, counter)
+        rep = pf.audit_proof(records, manifest, proof, counter, source_reviews=reviews_for(counter))
         self.assertFalse(rep["ok"]); self.assertEqual(rep["strict_ids"], [])
         self.assertTrue(any("outcome already public" in e for e in rep["errors"]))
         unknown = pf.audit_proof(records, manifest, proof, base)  # outcome_known_at unknown
         self.assertTrue(unknown["ok"], unknown["errors"])
         self.assertEqual(unknown["strict_ids"], []); self.assertEqual(len(unknown["sensitivity_ids"]), len(records))
         known = [dict(x, outcome_known_at="2026-12-14T10:45:00Z", **src) for x in base[:4]] + base[4:]
-        mixed = pf.audit_proof(records, manifest, proof, known)
+        mixed = pf.audit_proof(records, manifest, proof, known, source_reviews=reviews_for(known))
         self.assertTrue(mixed["ok"], mixed["errors"])
         self.assertEqual(len(mixed["strict_ids"]), 4); self.assertEqual(len(mixed["sensitivity_ids"]), len(records) - 4)
         self.assertEqual(set(mixed["proof_status"].values()), {"committed_before_outcome_known", "committed_before_resolution"})
@@ -240,7 +250,8 @@ class ProspectiveFreeze(unittest.TestCase):
         self.assertEqual(len(rows), 4); self.assertTrue(all(r["strict"] and r["prospective"] for r in rows))
         both = pf.benchmark_rows(records, known, mixed, candidate="frozen_calibrator", baseline="market_raw", include_sensitivity=True)
         self.assertEqual(len(both), len(records)); self.assertEqual(sum(r["strict"] for r in both), 4)
-        self.assertFalse(pf.audit_proof(records, manifest, proof, [dict(base[0], outcome_known_at="2026-12-14T12:00:00Z", **src)] + base[1:])["ok"])
+        late = [dict(base[0], outcome_known_at="2026-12-14T12:00:00Z", **src)] + base[1:]
+        self.assertFalse(pf.audit_proof(records, manifest, proof, late, source_reviews=reviews_for(late))["ok"])
 
     def test_resolutions_cannot_backfill_or_modify(self):
         records, manifest = build()
@@ -364,9 +375,15 @@ class ProspectiveFreeze(unittest.TestCase):
                 rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", "--repo", pf.TRUSTED_REPO, "--run-id", "1", "--artifact-id", "9")
             self.assertNotEqual(rc, 0); self.assertNotIn('"id"', out)
             # API evidence that verifies -> strict rows (API faked)
+            api = ["--candidate", "frozen_calibrator", "--baseline", "market_raw", "--repo", pf.TRUSTED_REPO, "--run-id", "1", "--artifact-id", "9"]
             with patch.object(pf, "collect_proof", return_value=proof_for(records, manifest)):
-                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", "--candidate", "frozen_calibrator", "--baseline", "market_raw",
-                                    "--repo", pf.TRUSTED_REPO, "--run-id", "1", "--artifact-id", "9")
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", *api)  # no review records: nothing strict
+                self.assertEqual((rc, out), (0, ""))
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", *api, "--include-sensitivity")
+                rows = [json.loads(x) for x in out.splitlines()]
+                self.assertEqual(len(rows), 12); self.assertFalse(any(r["strict"] for r in rows))
+                Path(d, "rev.jsonl").write_text("".join(json.dumps(x) + "\n" for x in reviews_for(res)))
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", *api, "--source-reviews", d + "/rev.jsonl")
             rows = [json.loads(x) for x in out.splitlines()]
             self.assertEqual(rc, 0); self.assertEqual(len(rows), 12); self.assertTrue(all(r["strict"] and r["prospective"] for r in rows))
             # a different repo is never trusted even through the API path
@@ -387,7 +404,7 @@ class ProspectiveFreeze(unittest.TestCase):
             rep = pf.audit_proof(records, manifest, proof, [dict(x, outcome_known_at="2026-12-14T10:45:00Z", **bad) for x in base])
             self.assertEqual(rep["strict_ids"], [], bad)
         good = resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")
-        self.assertEqual(len(pf.audit_proof(records, manifest, proof, good)["strict_ids"]), 12)
+        self.assertEqual(len(pf.audit_proof(records, manifest, proof, good, source_reviews=reviews_for(good))["strict_ids"]), 12)
 
     def test_gpt006_plan_hash_is_not_a_substitute_for_raw_prompt_output(self):
         def arbitrary_hash(llm):
@@ -424,13 +441,17 @@ class ProspectiveFreeze(unittest.TestCase):
         res = resolutions(records, known="2027-01-31T00:00:00Z")
         base = proof_for(records, manifest)
         ok = cdict(base, **llm_proof(manifest))
-        rep = pf.audit_proof(records, manifest, ok, res)
-        self.assertTrue(rep["ok"], rep["errors"]); self.assertTrue(rep["llm_verified"])
+        rv = reviews_for(res)
+        rep = pf.audit_proof(records, manifest, ok, res, source_reviews=rv)
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertTrue(rep["llm_run_timing_verified"])
+        # GPT-007: timing alone is not a real-LLM main analysis; output provenance is not bound to a run artifact yet
+        self.assertFalse(rep["llm_output_provenance_verified"]); self.assertFalse(rep["llm_verified"])
         rows = pf.benchmark_rows(records, res, rep)
         self.assertTrue(rows and all(r["strict"] and r["prospective"] for r in rows))
+        self.assertFalse(any(r["llm_main_analysis"] for r in rows))
         # no plan evidence: market/calibrator arms may stay strict, LLM comparisons become unverified
-        rep = pf.audit_proof(records, manifest, base, res)
-        self.assertFalse(rep["llm_verified"])
+        rep = pf.audit_proof(records, manifest, base, res, source_reviews=rv)
+        self.assertFalse(rep["llm_verified"]); self.assertFalse(rep["llm_run_timing_verified"])
         llm_rows = pf.benchmark_rows(records, res, rep)
         self.assertTrue(llm_rows and not any(r["strict"] or r["prospective"] for r in llm_rows))
         self.assertTrue(all(r["strict"] for r in pf.benchmark_rows(records, res, rep, candidate="frozen_calibrator", baseline="market_raw")))
@@ -439,7 +460,7 @@ class ProspectiveFreeze(unittest.TestCase):
                           "run_ends_before_arm": dict(updated="2026-12-14T01:09:00Z")}.items():
             with self.subTest(name):
                 rep = pf.audit_proof(records, manifest, cdict(base, **llm_proof(manifest, **mod)), res)
-                self.assertFalse(rep["ok"]); self.assertFalse(rep["llm_verified"])
+                self.assertFalse(rep["ok"]); self.assertFalse(rep["llm_verified"]); self.assertFalse(rep["llm_run_timing_verified"])
         lp = llm_proof(manifest)
         for name, mod in {"edited": {"plan_comment_updated_at": "2026-12-14T09:00:00Z"},
                           "wrong_hash": {"plan_comment_body": pf.plan_comment(manifest).replace(manifest["plan_commitment_sha256"], "0" * 64)},
@@ -447,7 +468,48 @@ class ProspectiveFreeze(unittest.TestCase):
                           "run_missing": {"llm_runs": {}}}.items():
             with self.subTest(name):
                 rep = pf.audit_proof(records, manifest, cdict(base, **dict(lp, **mod)), res)
-                self.assertFalse(rep["ok"] and rep["llm_verified"])
+                self.assertFalse(rep["ok"] and rep["llm_run_timing_verified"])
+
+    def test_gpt007_arbitrary_https_url_and_zero_digest_is_not_strict(self):
+        """Counterexample for 18021ff: a made-up HTTPS URL + 64 zeros used to make a self-declared date strict."""
+        records, manifest = build()
+        proof = proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z")
+        fake = [dict(x, outcome_known_at="2026-12-14T10:45:00Z", outcome_known_source_url="https://does-not-exist.invalid/x",
+                     outcome_known_source_sha256="0" * 64) for x in resolutions(records, resolved="2026-12-14T11:00:00Z")]
+        rep = pf.audit_proof(records, manifest, proof, fake)
+        self.assertTrue(rep["ok"]); self.assertEqual(rep["strict_ids"], [])
+        self.assertEqual(len(rep["sensitivity_ids"]), 12); self.assertEqual(set(rep["outcome_source_status"].values()), {"unverified"})
+        rows = pf.benchmark_rows(records, fake, rep, candidate="frozen_calibrator", baseline="market_raw")
+        self.assertEqual(rows, [])  # nothing strict is emitted by default
+        sens = pf.benchmark_rows(records, fake, rep, candidate="frozen_calibrator", baseline="market_raw", include_sensitivity=True)
+        self.assertTrue(len(sens) == 12 and not any(r["strict"] for r in sens))
+        # offline (untrusted) proof: even with a perfect review record nothing is strict
+        offline = pf.audit_proof(records, manifest, dict(proof), fake, source_reviews=reviews_for(fake))
+        self.assertEqual(offline["strict_ids"], [])
+
+    def test_gpt007_review_must_match_digest_time_and_result(self):
+        records, manifest = build()
+        proof = proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z")
+        res = resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")
+        self.assertEqual(len(pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res))["strict_ids"]), 12)
+        bad = {"digest": dict(fetched_sha256="ef" * 32), "time": dict(public_at="2026-12-14T10:46:00Z"),
+               "result": dict(outcome=2), "url": dict(source_url="https://other.invalid/x"), "no_reviewer": dict(reviewer=""),
+               "no_evidence": dict(evidence_ref=None), "no_reviewed_at": dict(reviewed_at="not-a-time")}
+        for name, over in bad.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res, **over))
+                self.assertEqual(rep["strict_ids"], []); self.assertEqual(len(rep["sensitivity_ids"]), 12)
+        flipped = [dict(x, outcome=1 - x["outcome"]) for x in reviews_for(res)]
+        self.assertEqual(pf.audit_proof(records, manifest, proof, res, source_reviews=flipped)["strict_ids"], [])
+        # review matching only some questions upgrades only those
+        part = pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res)[:3])
+        self.assertEqual(len(part["strict_ids"]), 3)
+
+    def test_gpt007_no_first_public_time_means_sensitivity_only(self):
+        records, manifest = build()
+        res = resolutions(records, resolved="2026-12-14T11:00:00Z")
+        rep = pf.audit_proof(records, manifest, proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z"), res, source_reviews=[])
+        self.assertTrue(rep["ok"]); self.assertEqual(rep["strict_ids"], []); self.assertEqual(len(rep["sensitivity_ids"]), 12)
 
     def test_gpt006_collect_proof_fetches_llm_runs_and_plan_comment(self):
         records, manifest = build()
@@ -463,7 +525,8 @@ class ProspectiveFreeze(unittest.TestCase):
                "repos/%s/actions/runs/1001" % R: {"id": 1001, "status": "completed", "conclusion": "success", "run_started_at": "2026-12-14T01:05:00Z", "updated_at": "2026-12-14T01:12:00Z", "head_sha": "abc"}}
         proof = pf.collect_proof(manifest, R, 1, 9, plan_comment_id=55, records=records, get_json=api.__getitem__, get_bytes=lambda p: buf.getvalue())
         rep = pf.audit_proof(records, manifest, proof, resolutions(records))
-        self.assertTrue(rep["ok"] and rep["llm_verified"], rep["errors"])
+        self.assertTrue(rep["ok"] and rep["llm_run_timing_verified"], rep["errors"])
+        self.assertFalse(rep["llm_verified"])
 
     def test_gpt006_artifact_time_not_earlier_than_run_completion(self):
         records, manifest = build()
@@ -666,6 +729,91 @@ class FreeModelGuard(unittest.TestCase):
             get = ur.Request("https://www.metaculus.com/api/a")  # same-host https GET redirect is still followed
             self.assertIsNotNone(handler.redirect_request(get, None, 302, "r", {}, "https://www.metaculus.com/api/b"))
         self.assertNotIn("wrap_redirect", repr(ur.HTTPRedirectHandler.redirect_request))
+
+    # ----- GPT-007: requests/httpx sync+async redirect handling at the transport boundary (fake transports, no network) -----
+    MODEL_URL = "https://openrouter.ai/api/v1/chat/completions"
+    FREE_BODY = json.dumps({"model": "nvidia/nemotron-3.5-lightning:free"})
+    REDIRECTS = {"same_host_other_endpoint": "https://openrouter.ai/api/v1/credits",
+                 "cross_host": "https://evil.invalid/x",
+                 "downgrade_http": "http://openrouter.ai/api/v1/chat/completions"}
+    DATA_REDIRECTS = {"cross_host": "https://evil.invalid/x", "downgrade_http": "http://www.metaculus.com/api/b"}
+
+    @unittest.skipUnless(importlib.util.find_spec("httpx"), "httpx not installed")
+    def test_gpt007_httpx_sync_and_async_model_redirects_refused(self):
+        import httpx
+        for name, target in self.REDIRECTS.items():
+            for follow in (True, False):
+                seen = []
+                def handler(request, seen=seen, target=target):
+                    seen.append(str(request.url))
+                    return httpx.Response(307, headers={"location": target}, request=request)
+                with self.subTest(client="sync", redirect=name, follow=follow):
+                    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=follow) as c, model_guard.transport_guard():
+                        with self.assertRaises(model_guard.PaidModelBlocked):
+                            c.post(self.MODEL_URL, content=self.FREE_BODY)
+                    self.assertEqual(seen, [self.MODEL_URL])  # the redirect hop was never sent
+                seen2 = []
+                async def run(follow=follow, target=target, seen2=seen2):
+                    def ah(request):
+                        seen2.append(str(request.url))
+                        return httpx.Response(307, headers={"location": target}, request=request)
+                    async with httpx.AsyncClient(transport=httpx.MockTransport(ah), follow_redirects=follow) as c:
+                        with model_guard.transport_guard():
+                            await c.post(self.MODEL_URL, content=self.FREE_BODY)
+                with self.subTest(client="async", redirect=name, follow=follow):
+                    with self.assertRaises(model_guard.PaidModelBlocked):
+                        asyncio.run(run())
+                    self.assertEqual(seen2, [self.MODEL_URL])
+
+    @unittest.skipUnless(importlib.util.find_spec("httpx"), "httpx not installed")
+    def test_gpt007_httpx_data_host_hops_checked_each_time(self):
+        import httpx
+        start = "https://www.metaculus.com/api/a"
+        for name, target in self.DATA_REDIRECTS.items():
+            seen = []
+            def handler(request, seen=seen, target=target):
+                seen.append(str(request.url))
+                return httpx.Response(302, headers={"location": target}, request=request)
+            with self.subTest(redirect=name), httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as c, model_guard.transport_guard():
+                with self.assertRaises(model_guard.PaidModelBlocked):
+                    c.get(start)
+            self.assertEqual(seen, [start])
+        def ok(request):
+            return httpx.Response(302 if request.url.path == "/api/a" else 200, headers={"location": "https://www.metaculus.com/api/b"}, request=request)
+        with httpx.Client(transport=httpx.MockTransport(ok), follow_redirects=True) as c, model_guard.transport_guard():
+            self.assertEqual(c.get(start).status_code, 200)  # same-host https data redirect is still allowed
+
+    @unittest.skipUnless(importlib.util.find_spec("requests"), "requests not installed")
+    def test_gpt007_requests_model_and_data_redirects(self):
+        import requests
+        from requests.adapters import HTTPAdapter
+        def make(target, status, calls):
+            def fake_send(self, request, **kw):
+                calls.append(request.url)
+                r = requests.Response()
+                r.status_code = 200 if len(calls) > 1 and request.url == target else status
+                r.headers["location"] = target; r.url = request.url; r.request = request
+                r._content = b""; r._content_consumed = True
+                return r
+            return fake_send
+        for name, target in self.REDIRECTS.items():
+            for follow in (True, False):
+                calls = []
+                with self.subTest(target=name, follow=follow), patch.object(HTTPAdapter, "send", make(target, 307, calls)):
+                    with model_guard.transport_guard():
+                        with self.assertRaises(model_guard.PaidModelBlocked):
+                            requests.Session().post(self.MODEL_URL, data=self.FREE_BODY, allow_redirects=follow)
+                    self.assertEqual(calls, [self.MODEL_URL])
+        for name, target in self.DATA_REDIRECTS.items():
+            calls = []
+            with self.subTest(data=name), patch.object(HTTPAdapter, "send", make(target, 302, calls)):
+                with model_guard.transport_guard():
+                    with self.assertRaises(model_guard.PaidModelBlocked):
+                        requests.Session().get("https://www.metaculus.com/api/a")
+                self.assertEqual(calls, ["https://www.metaculus.com/api/a"])
+
+    def test_gpt007_guard_does_not_claim_dns_is_hard_isolation(self):
+        self.assertIn("not a hard", model_guard.__doc__.lower())
 
     def test_runner_arm_fails_closed_before_request(self):
         stubs = {"forecasting_tools": types.SimpleNamespace(MetaculusClient=Mock()),

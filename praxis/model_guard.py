@@ -17,6 +17,10 @@ blocks non-allowlisted model requests *before* any network I/O:
   plus socket.getaddrinfo. Unknown hosts are refused; model-API hosts are reachable
   only through a wrapper that has inspected the JSON payload and approved its model.
   A client that bypasses the wrappers (e.g. aiohttp inside litellm) is refused at DNS.
+  The DNS refusal is a best-effort tripwire, not a hard network isolation: code that uses
+  an already-resolved IP, a raw socket or a C extension is not stopped by it. Redirects of
+  model requests are refused outright; every hop of other requests is re-checked at the
+  transport boundary (requests HTTPAdapter.send, httpx Client/AsyncClient._send_single_request).
 
 Stdlib only; importing this module performs no network I/O.
 """
@@ -181,6 +185,45 @@ def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
                 _approved_model_host.reset(token)
         return send
 
+    REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+    def refuse_model_redirect(host, status, url):
+        if host in MODEL_API_HOSTS and status in REDIRECT_CODES:
+            raise PaidModelBlocked("Redirect from model API refused (%s from %s)" % (status, url))
+
+    def wrap_adapter(original):
+        def send(self, request, *args, **kwargs):
+            token = approve(str(request.url), request.body, request.method)
+            try:
+                resp = original(self, request, *args, **kwargs)
+                refuse_model_redirect(_host(str(request.url)), getattr(resp, "status_code", None), request.url)
+                return resp
+            finally:
+                _approved_model_host.reset(token)
+        return send
+
+    def wrap_single_sync(original):
+        def send(self, request, *args, **kwargs):
+            token = approve(str(request.url), request.content if hasattr(request, "_content") else None, request.method)
+            try:
+                resp = original(self, request, *args, **kwargs)
+                refuse_model_redirect(_host(str(request.url)), resp.status_code, request.url)
+                return resp
+            finally:
+                _approved_model_host.reset(token)
+        return send
+
+    def wrap_single_async(original):
+        async def send(self, request, *args, **kwargs):
+            token = approve(str(request.url), request.content if hasattr(request, "_content") else None, request.method)
+            try:
+                resp = await original(self, request, *args, **kwargs)
+                refuse_model_redirect(_host(str(request.url)), resp.status_code, request.url)
+                return resp
+            finally:
+                _approved_model_host.reset(token)
+        return send
+
     def wrap_dns(original):
         def getaddrinfo(host, *args, **kwargs):
             name = (host.decode() if isinstance(host, bytes) else str(host or "")).lower().rstrip(".")
@@ -203,10 +246,14 @@ def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
         with contextlib.suppress(ImportError):
             import requests
             patch(requests.Session, "send", wrap_sync)
+            from requests.adapters import HTTPAdapter
+            patch(HTTPAdapter, "send", wrap_adapter)  # also sees every redirect hop
         with contextlib.suppress(ImportError):
             import httpx
             patch(httpx.Client, "send", wrap_sync)
             patch(httpx.AsyncClient, "send", wrap_async)
+            patch(httpx.Client, "_send_single_request", wrap_single_sync)  # redirect hops bypass Client.send
+            patch(httpx.AsyncClient, "_send_single_request", wrap_single_async)
         yield
     finally:
         for obj, name, original in reversed(patches):
