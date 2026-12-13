@@ -33,4 +33,7 @@ Exactly: id (YYYY-MM-DD plus descriptive slug), hypothesis, modules (1–4 metho
 - `praxis/power_analysis.py`: paired Brier SD, cluster SE/DEFF, required N, and power under
   "lower bound > 0" vs "lower bound > 0 and point >= MDE". Report on the PR #1 holdout:
   `praxis/reports/power_pr1_holdout.json` (retrospective; calibrator-vs-market variance only).
+- Outcome-source reviews: local `--source-reviews` JSONL is only *claimed* (sensitivity-only); strict needs
+  *authenticated* review comments (`--review-comment-id`), see `praxis/SOURCE_REVIEW_CHECKLIST.md`.
+  Run-bound raw prompt/response artifact: design only, `praxis/RAW_ARTIFACT_DESIGN.md` (runner change awaits approval).
 - Tests: `praxis/freeze_acceptance.py`, loaded by `python -m unittest -v praxis.test_acceptance`.

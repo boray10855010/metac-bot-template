@@ -5,6 +5,8 @@ Loaded by praxis/test_acceptance.py (load_tests) so the existing offline CI comm
 The file name does not match test_*.py, so discover does not run them twice.
 """
 import asyncio
+import base64
+import hashlib
 import importlib.util
 import io
 import json
@@ -114,6 +116,30 @@ def reviews_for(res, **over):
                   "evidence_ref": "reviews/%s.html" % x["question_id"]}, **over) for x in res if x.get("outcome_known_at")]
 
 
+REVIEWER = "blind-reviewer"  # allow-listed only inside these tests (pf.TRUSTED_REVIEWERS is empty by default)
+AUDIT_NOW = "2027-03-01T00:00:00Z"  # fixed audit clock for tests (fixtures resolve in Dec 2026 / Jan 2027)
+EVIDENCE_SHA = "e" * 40
+
+
+def review_comments(res, login=REVIEWER, created="2027-02-01T00:00:00Z", updated=None, ref=None, digest=None, **over):
+    """What collect_proof stores for API-fetched PRAXIS-SOURCE-REVIEW comments (API faked, offline)."""
+    comments, evidence = [], {}
+    for i, x in enumerate(r for r in res if r.get("outcome_known_at")):
+        e = ref or "https://github.com/%s/blob/%s/praxis/evidence/%s.html" % (pf.TRUSTED_REPO, EVIDENCE_SHA, x["question_id"])
+        body = dict({"question_id": x["question_id"], "source_url": x.get("outcome_known_source_url"),
+                     "fetched_sha256": x.get("outcome_known_source_sha256"), "public_at": x["outcome_known_at"],
+                     "outcome": x["outcome"], "evidence_ref": e}, **over)
+        comments.append({"id": str(900 + i), "login": login, "created_at": created, "updated_at": updated or created,
+                         "html_url": "https://github.com/%s/pull/2#issuecomment-%d" % (pf.TRUSTED_REPO, 900 + i),
+                         "body": "blind review\n%s %s\n" % (pf.REVIEW_LINE_PREFIX, json.dumps(body))})
+        evidence[e] = digest or x.get("outcome_known_source_sha256")
+    return {"review_comments": comments, "review_evidence": evidence}
+
+
+def with_reviews(proof, res, **kw):
+    return cdict(proof, **review_comments(res, **kw))
+
+
 def pr1_calibrate(p, a, b, clip=0.01):  # verbatim formula of PR #1 run_scored_benchmark (CLIP = 0.01)
     p = min(1 - clip, max(clip, p))
     z = a + b * math.log(p / (1 - p))
@@ -121,6 +147,11 @@ def pr1_calibrate(p, a, b, clip=0.01):  # verbatim formula of PR #1 run_scored_b
 
 
 class ProspectiveFreeze(unittest.TestCase):
+    def setUp(self):
+        for target, value in (("TRUSTED_REVIEWERS", frozenset({REVIEWER})), ("_utcnow", lambda: pf.ts(AUDIT_NOW))):
+            patcher = patch.object(pf, target, value)
+            patcher.start(); self.addCleanup(patcher.stop)
+
     def test_schema_four_arms_and_rejections(self):
         cands = [candidate(i) for i in range(5)] + [candidate(1), candidate(7, is_resolved=True),
                  candidate(8, evidence_max_at="2026-12-14T02:00:00Z"), candidate(9, question_type="numeric"),
@@ -235,14 +266,14 @@ class ProspectiveFreeze(unittest.TestCase):
         # outcome public 10:00, committed 10:30, resolved 11:00 -> passes resolved_at check, must NOT be strict
         src = {"outcome_known_source_url": "https://example.invalid/public", "outcome_known_source_sha256": "cd" * 32}
         counter = [dict(x, outcome_known_at="2026-12-14T10:00:00Z", **src) for x in base]
-        rep = pf.audit_proof(records, manifest, proof, counter, source_reviews=reviews_for(counter))
+        rep = pf.audit_proof(records, manifest, with_reviews(proof, counter), counter)
         self.assertFalse(rep["ok"]); self.assertEqual(rep["strict_ids"], [])
         self.assertTrue(any("outcome already public" in e for e in rep["errors"]))
         unknown = pf.audit_proof(records, manifest, proof, base)  # outcome_known_at unknown
         self.assertTrue(unknown["ok"], unknown["errors"])
         self.assertEqual(unknown["strict_ids"], []); self.assertEqual(len(unknown["sensitivity_ids"]), len(records))
         known = [dict(x, outcome_known_at="2026-12-14T10:45:00Z", **src) for x in base[:4]] + base[4:]
-        mixed = pf.audit_proof(records, manifest, proof, known, source_reviews=reviews_for(known))
+        mixed = pf.audit_proof(records, manifest, with_reviews(proof, known), known)
         self.assertTrue(mixed["ok"], mixed["errors"])
         self.assertEqual(len(mixed["strict_ids"]), 4); self.assertEqual(len(mixed["sensitivity_ids"]), len(records) - 4)
         self.assertEqual(set(mixed["proof_status"].values()), {"committed_before_outcome_known", "committed_before_resolution"})
@@ -251,7 +282,7 @@ class ProspectiveFreeze(unittest.TestCase):
         both = pf.benchmark_rows(records, known, mixed, candidate="frozen_calibrator", baseline="market_raw", include_sensitivity=True)
         self.assertEqual(len(both), len(records)); self.assertEqual(sum(r["strict"] for r in both), 4)
         late = [dict(base[0], outcome_known_at="2026-12-14T12:00:00Z", **src)] + base[1:]
-        self.assertFalse(pf.audit_proof(records, manifest, proof, late, source_reviews=reviews_for(late))["ok"])
+        self.assertFalse(pf.audit_proof(records, manifest, with_reviews(proof, late), late)["ok"])
 
     def test_resolutions_cannot_backfill_or_modify(self):
         records, manifest = build()
@@ -384,6 +415,9 @@ class ProspectiveFreeze(unittest.TestCase):
                 self.assertEqual(len(rows), 12); self.assertFalse(any(r["strict"] for r in rows))
                 Path(d, "rev.jsonl").write_text("".join(json.dumps(x) + "\n" for x in reviews_for(res)))
                 rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", *api, "--source-reviews", d + "/rev.jsonl")
+                self.assertEqual((rc, out), (0, ""))  # GPT-008: local review JSONL is only "claimed" -> never strict
+            with patch.object(pf, "collect_proof", return_value=with_reviews(proof_for(records, manifest), res)):
+                rc, out = self._cli(d, "benchmark-rows", d, d + "/res.jsonl", *api, "--review-comment-id", "900")
             rows = [json.loads(x) for x in out.splitlines()]
             self.assertEqual(rc, 0); self.assertEqual(len(rows), 12); self.assertTrue(all(r["strict"] and r["prospective"] for r in rows))
             # a different repo is never trusted even through the API path
@@ -404,7 +438,7 @@ class ProspectiveFreeze(unittest.TestCase):
             rep = pf.audit_proof(records, manifest, proof, [dict(x, outcome_known_at="2026-12-14T10:45:00Z", **bad) for x in base])
             self.assertEqual(rep["strict_ids"], [], bad)
         good = resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")
-        self.assertEqual(len(pf.audit_proof(records, manifest, proof, good, source_reviews=reviews_for(good))["strict_ids"]), 12)
+        self.assertEqual(len(pf.audit_proof(records, manifest, with_reviews(proof, good), good)["strict_ids"]), 12)
 
     def test_gpt006_plan_hash_is_not_a_substitute_for_raw_prompt_output(self):
         def arbitrary_hash(llm):
@@ -441,8 +475,8 @@ class ProspectiveFreeze(unittest.TestCase):
         res = resolutions(records, known="2027-01-31T00:00:00Z")
         base = proof_for(records, manifest)
         ok = cdict(base, **llm_proof(manifest))
-        rv = reviews_for(res)
-        rep = pf.audit_proof(records, manifest, ok, res, source_reviews=rv)
+        rv = review_comments(res)
+        rep = pf.audit_proof(records, manifest, cdict(ok, **rv), res)
         self.assertTrue(rep["ok"], rep["errors"]); self.assertTrue(rep["llm_run_timing_verified"])
         # GPT-007: timing alone is not a real-LLM main analysis; output provenance is not bound to a run artifact yet
         self.assertFalse(rep["llm_output_provenance_verified"]); self.assertFalse(rep["llm_verified"])
@@ -450,7 +484,7 @@ class ProspectiveFreeze(unittest.TestCase):
         self.assertTrue(rows and all(r["strict"] and r["prospective"] for r in rows))
         self.assertFalse(any(r["llm_main_analysis"] for r in rows))
         # no plan evidence: market/calibrator arms may stay strict, LLM comparisons become unverified
-        rep = pf.audit_proof(records, manifest, base, res, source_reviews=rv)
+        rep = pf.audit_proof(records, manifest, cdict(base, **rv), res)
         self.assertFalse(rep["llm_verified"]); self.assertFalse(rep["llm_run_timing_verified"])
         llm_rows = pf.benchmark_rows(records, res, rep)
         self.assertTrue(llm_rows and not any(r["strict"] or r["prospective"] for r in llm_rows))
@@ -491,18 +525,18 @@ class ProspectiveFreeze(unittest.TestCase):
         records, manifest = build()
         proof = proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z")
         res = resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")
-        self.assertEqual(len(pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res))["strict_ids"]), 12)
+        self.assertEqual(len(pf.audit_proof(records, manifest, with_reviews(proof, res), res)["strict_ids"]), 12)
         bad = {"digest": dict(fetched_sha256="ef" * 32), "time": dict(public_at="2026-12-14T10:46:00Z"),
-               "result": dict(outcome=2), "url": dict(source_url="https://other.invalid/x"), "no_reviewer": dict(reviewer=""),
-               "no_evidence": dict(evidence_ref=None), "no_reviewed_at": dict(reviewed_at="not-a-time")}
+               "result": dict(outcome=2), "url": dict(source_url="https://other.invalid/x"), "no_reviewer": dict(login=""),
+               "no_evidence": dict(evidence_ref=None), "no_reviewed_at": dict(created="not-a-time")}
         for name, over in bad.items():
             with self.subTest(name):
-                rep = pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res, **over))
+                rep = pf.audit_proof(records, manifest, with_reviews(proof, res, **over), res)
                 self.assertEqual(rep["strict_ids"], []); self.assertEqual(len(rep["sensitivity_ids"]), 12)
-        flipped = [dict(x, outcome=1 - x["outcome"]) for x in reviews_for(res)]
-        self.assertEqual(pf.audit_proof(records, manifest, proof, res, source_reviews=flipped)["strict_ids"], [])
+        flipped = review_comments([dict(x, outcome=1 - x["outcome"]) for x in res])
+        self.assertEqual(pf.audit_proof(records, manifest, cdict(proof, **flipped), res)["strict_ids"], [])
         # review matching only some questions upgrades only those
-        part = pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res)[:3])
+        part = pf.audit_proof(records, manifest, with_reviews(proof, res[:3]), res)
         self.assertEqual(len(part["strict_ids"]), 3)
 
     def test_gpt007_no_first_public_time_means_sensitivity_only(self):
@@ -510,6 +544,130 @@ class ProspectiveFreeze(unittest.TestCase):
         res = resolutions(records, resolved="2026-12-14T11:00:00Z")
         rep = pf.audit_proof(records, manifest, proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z"), res, source_reviews=[])
         self.assertTrue(rep["ok"]); self.assertEqual(rep["strict_ids"], []); self.assertEqual(len(rep["sensitivity_ids"]), 12)
+
+    # ----- GPT-008: claimed (local, self-asserted) vs authenticated (API-fetched comment) source reviews -----
+    def _strict_setup(self):
+        records, manifest = build()
+        proof = proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z")
+        res = resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")
+        return records, manifest, proof, res
+
+    def test_gpt008_duplicate_reviews_rejected_not_overwritten(self):
+        """Counterexample on f3dfc5d: a conflicting review followed by a matching one for q00 was silently overwritten
+        by the dict (last wins) -> q00 strict, ok=True, order-dependent. Now any duplicate is a hard error."""
+        records, manifest, proof, res = self._strict_setup()
+        good = reviews_for(res)
+        conflict = [dict(good[0], outcome=1 - good[0]["outcome"], reviewer="someone-else")]
+        for name, rv in {"conflict_first": conflict + good, "conflict_last": good + conflict,
+                         "identical_dup": good + good[:1]}.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, with_reviews(proof, res), res, source_reviews=rv)
+                self.assertFalse(rep["ok"]); self.assertTrue(any("q00: 2 claimed source reviews" in e for e in rep["errors"]))
+        rep = pf.audit_proof(records, manifest, with_reviews(proof, res), res, source_reviews=conflict + good)
+        self.assertTrue(any("q00: conflicting source reviews" in e for e in rep["errors"]))
+        # duplicate authenticated comments for one question (even identical) are rejected too
+        rc = review_comments(res)
+        dup = cdict(proof, review_comments=rc["review_comments"] + [dict(rc["review_comments"][0], id="999")],
+                    review_evidence=rc["review_evidence"])
+        rep = pf.audit_proof(records, manifest, dup, res)
+        self.assertFalse(rep["ok"]); self.assertTrue(any("q00: 2 authenticated source reviews" in e for e in rep["errors"]))
+        # claimed and authenticated disagreeing on content -> conflict error
+        rep = pf.audit_proof(records, manifest, with_reviews(proof, res), res, source_reviews=conflict)
+        self.assertFalse(rep["ok"]); self.assertTrue(any("q00: conflicting source reviews" in e for e in rep["errors"]))
+        # a consistent local review alongside the authenticated one is fine
+        rep = pf.audit_proof(records, manifest, with_reviews(proof, res), res, source_reviews=good)
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual(len(rep["strict_ids"]), 12)
+
+    def test_gpt008_local_jsonl_never_authenticated_even_if_perfect(self):
+        records, manifest, proof, res = self._strict_setup()
+        rep = pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res))
+        self.assertTrue(rep["ok"], rep["errors"])
+        self.assertEqual(len(rep["source_review_claimed_ids"]), 12); self.assertEqual(rep["source_review_authenticated_ids"], [])
+        self.assertEqual(rep["strict_ids"], []); self.assertEqual(len(rep["sensitivity_ids"]), 12)
+        self.assertEqual(set(rep["outcome_source_status"].values()), {"claimed"})
+        self.assertEqual(pf.benchmark_rows(records, res, rep, candidate="frozen_calibrator", baseline="market_raw"), [])
+        # a local record naming an allow-listed reviewer and a pinned evidence URL is still only claimed
+        forged = reviews_for(res, reviewer=REVIEWER, evidence_ref="https://github.com/%s/blob/%s/x" % (pf.TRUSTED_REPO, EVIDENCE_SHA))
+        self.assertEqual(pf.audit_proof(records, manifest, proof, res, source_reviews=forged)["strict_ids"], [])
+        # hand-written review_comments in an offline proof JSON (plain dict) are never authenticated
+        offline = dict(with_reviews(proof, res))
+        rep = pf.audit_proof(records, manifest, offline, res)
+        self.assertEqual(rep["source_review_authenticated_ids"], []); self.assertEqual(rep["strict_ids"], [])
+
+    def test_gpt008_comment_review_authenticated_via_collect_proof(self):
+        records, manifest = build()
+        archived = b"<html>archived source page: event resolved</html>"
+        digest = hashlib.sha256(archived).hexdigest()
+        res = [dict(x, outcome_known_source_sha256=digest) for x in
+               resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")][:2]
+        with tempfile.TemporaryDirectory() as d:
+            pf.write_freeze(d, records, manifest)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr(pf.RECORDS_FILE, (Path(d) / pf.RECORDS_FILE).read_text())
+                z.writestr(pf.MANIFEST_FILE, (Path(d) / pf.MANIFEST_FILE).read_text())
+        R = pf.TRUSTED_REPO
+        api = {"repos/%s/actions/runs/1" % R: {"id": 1, "head_sha": "abc", "status": "completed", "conclusion": "success", "updated_at": "2026-12-14T10:30:00Z"},
+               "repos/%s/actions/artifacts/9" % R: {"id": 9, "created_at": "2026-12-14T10:29:00Z", "updated_at": "2026-12-14T10:29:30Z",
+                                                  "expired": False, "workflow_run": {"id": 1, "head_sha": "abc"}},
+               "repos/%s/contents/praxis/evidence/src.html?ref=%s" % (R, EVIDENCE_SHA): {
+                   "encoding": "base64", "content": base64.b64encode(archived).decode()}}
+        ref = "https://github.com/%s/blob/%s/praxis/evidence/src.html" % (R, EVIDENCE_SHA)
+        for c in review_comments(res, ref=ref)["review_comments"]:
+            api["repos/%s/issues/comments/%s" % (R, c["id"])] = {"id": int(c["id"]), "user": {"login": c["login"]},
+                "html_url": c["html_url"], "created_at": c["created_at"], "updated_at": c["updated_at"], "body": c["body"]}
+        calls = []
+        get = lambda p: calls.append(p) or api[p]
+        proof = pf.collect_proof(manifest, R, 1, 9, get_json=get, get_bytes=lambda p: buf.getvalue(), review_comment_ids=["900", "901"])
+        self.assertEqual(proof["review_evidence"], {ref: digest})
+        self.assertEqual(sum("contents/" in p for p in calls), 1)  # same pinned blob fetched once
+        rep = pf.audit_proof(records, manifest, proof, res)
+        self.assertTrue(rep["ok"], rep["errors"])
+        self.assertEqual(rep["source_review_authenticated_ids"], ["q00", "q01"]); self.assertEqual(rep["strict_ids"], ["q00", "q01"])
+        # the blob at the pinned commit differs from the claimed digest -> not authenticated
+        api["repos/%s/contents/praxis/evidence/src.html?ref=%s" % (R, EVIDENCE_SHA)]["content"] = base64.b64encode(b"other").decode()
+        proof = pf.collect_proof(manifest, R, 1, 9, get_json=api.__getitem__, get_bytes=lambda p: buf.getvalue(), review_comment_ids=["900"])
+        rep = pf.audit_proof(records, manifest, proof, res)
+        self.assertEqual(rep["strict_ids"], []); self.assertIn("sha256", rep["review_comments_rejected"]["900"])
+
+    def test_gpt008_edited_unlisted_or_mutable_review_not_authenticated(self):
+        records, manifest, proof, res = self._strict_setup()
+        R = pf.TRUSTED_REPO
+        cases = {"edited": dict(updated="2027-02-02T00:00:00Z"),
+                 "not_allow_listed": dict(login="boray10855010"),
+                 "branch_ref_mutable": dict(ref="https://github.com/%s/blob/main/praxis/evidence/x.html" % R),
+                 "short_sha_ref": dict(ref="https://github.com/%s/blob/eeeeeee/praxis/evidence/x.html" % R),
+                 "other_repo_ref": dict(ref="https://github.com/evil/fork/blob/%s/x.html" % EVIDENCE_SHA),
+                 "archive_url": dict(ref="https://web.archive.org/web/20261214/https://example.invalid/public"),
+                 "evidence_digest_mismatch": dict(digest="ab" * 32)}
+        for name, kw in cases.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, with_reviews(proof, res, **kw), res)
+                self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual(rep["strict_ids"], [])
+                self.assertEqual(rep["source_review_authenticated_ids"], []); self.assertEqual(len(rep["review_comments_rejected"]), 12)
+        rc = review_comments(res)
+        two_lines = [dict(c, body=c["body"] + c["body"]) for c in rc["review_comments"]]
+        other_repo = [dict(c, html_url="https://github.com/evil/fork/pull/1#issuecomment-1") for c in rc["review_comments"]]
+        for name, cs in {"two_review_lines": two_lines, "comment_elsewhere": other_repo}.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, cdict(proof, review_comments=cs, review_evidence=rc["review_evidence"]), res)
+                self.assertEqual(rep["strict_ids"], [])
+        with patch.object(pf, "TRUSTED_REVIEWERS", frozenset()):  # shipped default: nobody authenticates yet
+            self.assertEqual(pf.audit_proof(records, manifest, with_reviews(proof, res), res)["strict_ids"], [])
+        self.assertEqual(pf.TRUSTED_REVIEWERS, frozenset({REVIEWER}))
+
+    def test_gpt008_reviewed_at_bounds(self):
+        records, manifest, proof, res = self._strict_setup()
+        for name, created in {"before_public": "2026-12-14T10:40:00Z", "before_resolution": "2026-12-14T10:50:00Z",
+                              "future_vs_audit": "2027-03-02T00:00:00Z", "naive": "2027-02-01T00:00:00"}.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, with_reviews(proof, res, created=created), res)
+                self.assertEqual(rep["strict_ids"], []); self.assertEqual(rep["source_review_authenticated_ids"], [])
+                local = pf.audit_proof(records, manifest, proof, res, source_reviews=reviews_for(res, reviewed_at=created))
+                self.assertEqual(local["source_review_claimed_ids"], [])
+        ok = pf.audit_proof(records, manifest, with_reviews(proof, res, created="2026-12-14T11:00:00Z"), res)
+        self.assertEqual(len(ok["strict_ids"]), 12)  # boundary: reviewed exactly at resolution is allowed
+        self.assertEqual(pf.audit_proof(records, manifest, with_reviews(proof, res), res, now=pf.ts("2027-01-01T00:00:00Z"))["strict_ids"], [])
 
     def test_gpt006_collect_proof_fetches_llm_runs_and_plan_comment(self):
         records, manifest = build()

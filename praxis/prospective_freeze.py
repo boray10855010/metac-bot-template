@@ -33,6 +33,18 @@ GPT-006 additions (limits stated plainly):
   * outcome_known_at counts only with an https source URL + sha256 of the archived page; the code cannot fetch or
     authenticate that source, so a human must check strict rows (outcome_known_note in the audit).
 
+GPT-008 additions (source reviews; checklist in praxis/SOURCE_REVIEW_CHECKLIST.md):
+  * source_review_claimed: a local review record (--source-reviews JSONL) that matches the resolution. It is self-asserted
+    (reviewer/evidence_ref/reviewed_at are just strings) and can NEVER make a row strict -> sensitivity only.
+  * source_review_authenticated: a review fetched in-process by collect_proof from an UNEDITED issue/PR comment in
+    TRUSTED_REPO whose author login is in TRUSTED_REVIEWERS (empty by default = nothing authenticates until the user
+    names a reviewer login in a reviewed commit). The comment carries one line "PRAXIS-SOURCE-REVIEW {json}" with
+    question_id, source_url, fetched_sha256, public_at, outcome, evidence_ref; reviewer = comment author, reviewed_at =
+    comment created_at (server time). evidence_ref must be a commit-SHA-pinned blob URL in TRUSTED_REPO; collect_proof
+    downloads that blob and its sha256 must equal fetched_sha256. Strict rows require authenticated reviews.
+  * Duplicate or conflicting reviews for one question_id (in either source, or claimed vs authenticated) are errors.
+  * reviewed_at must be tz-aware, not before outcome_known_at or resolved_at, and not after the audit time.
+
 CLI:
     python -m praxis.prospective_freeze plan CANDIDATES.jsonl CONFIG.json
     python -m praxis.prospective_freeze build CANDIDATES.jsonl CONFIG.json OUTDIR [--llm LLM.jsonl] [--plan-sha256 HEX]
@@ -45,6 +57,7 @@ CLI:
         [--include-sensitivity] [--candidate llm_candidate --reference market_raw --baseline llm_baseline]
 """
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -52,9 +65,9 @@ import math
 import re
 import subprocess
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from praxis.model_guard import PaidModelBlocked, assert_model_allowed
 
@@ -72,6 +85,11 @@ RESOLUTION_KEYS = {"question_id", "outcome", "resolved_at", "outcome_known_at", 
                    "outcome_known_source_url", "outcome_known_source_sha256"}
 TRUSTED_REPO = "boray10855010/metac-bot-template"
 PLAN_LINE_PREFIX = "PRAXIS-PLAN"
+REVIEW_LINE_PREFIX = "PRAXIS-SOURCE-REVIEW"
+# GitHub logins whose unedited comments count as authenticated source reviews. Empty on purpose: the agents post with
+# the owner's account, so naming a login (ideally a separate human reviewer account) is the user's decision.
+TRUSTED_REVIEWERS = frozenset()
+IMMUTABLE_EVIDENCE = re.compile(r"https://github\.com/%s/blob/([0-9a-f]{40})/([^?#]+)" % re.escape(TRUSTED_REPO))
 
 
 class CollectedProof(dict):
@@ -460,7 +478,7 @@ def _gh_bytes(path):
 
 
 def collect_proof(manifest_obj, repo, run_id, artifact_id, comment_id=None, get_json=_gh_json, get_bytes=_gh_bytes,
-                  plan_comment_id=None, records=None):
+                  plan_comment_id=None, records=None, review_comment_ids=()):
     """Read the evidence from the GitHub API (injectable for tests). Stores what the API returned."""
     run = get_json("repos/%s/actions/runs/%s" % (repo, run_id))
     art = get_json("repos/%s/actions/artifacts/%s" % (repo, artifact_id))
@@ -497,7 +515,38 @@ def collect_proof(manifest_obj, repo, run_id, artifact_id, comment_id=None, get_
                                   "head_sha": lr.get("head_sha")}
     if runs:
         proof["llm_runs"] = runs
+    if review_comment_ids:
+        proof["review_comments"], proof["review_evidence"] = collect_review_comments(repo, review_comment_ids, get_json)
     return proof
+
+
+def parse_review_comment(body):
+    """The single 'PRAXIS-SOURCE-REVIEW {json}' line of a comment body as a dict, else None (zero or several lines)."""
+    found = [x.strip()[len(REVIEW_LINE_PREFIX):] for x in str(body or "").splitlines()
+             if x.strip().startswith(REVIEW_LINE_PREFIX + " ")]
+    if len(found) != 1:
+        return None
+    try:
+        obj = json.loads(found[0])
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def collect_review_comments(repo, comment_ids, get_json=_gh_json):
+    """Fetch review comments and, for commit-pinned evidence_ref blobs in TRUSTED_REPO, the blob bytes' sha256."""
+    comments, evidence = [], {}
+    for cid in comment_ids:
+        c = get_json("repos/%s/issues/comments/%s" % (repo, cid))
+        comments.append({"id": str(c["id"]), "login": (c.get("user") or {}).get("login"), "html_url": c.get("html_url"),
+                         "created_at": c.get("created_at"), "updated_at": c.get("updated_at"), "body": c.get("body", "")})
+        ref = (parse_review_comment(c.get("body")) or {}).get("evidence_ref")
+        m = IMMUTABLE_EVIDENCE.fullmatch(str(ref)) if repo == TRUSTED_REPO else None
+        if m and ref not in evidence:
+            blob = get_json("repos/%s/contents/%s?ref=%s" % (repo, quote(unquote(m.group(2))), m.group(1)))
+            data = base64.b64decode(blob.get("content") or "") if blob.get("encoding") == "base64" else None
+            evidence[ref] = hashlib.sha256(data).hexdigest() if data else None
+    return comments, evidence
 
 
 def verified_times(proof, manifest):
@@ -613,7 +662,11 @@ def llm_output_provenance(records):
 REVIEW_KEYS = ("question_id", "source_url", "fetched_sha256", "public_at", "outcome", "reviewer", "reviewed_at", "evidence_ref")
 
 
-def source_review_ok(res, review):
+def _utcnow():
+    return datetime.now(timezone.utc)
+
+
+def source_review_ok(res, review, now=None):
     """Reasons (empty = accepted) why an independent review record does not upgrade a resolution's outcome source.
     A review must say: someone obtained the original text of the source themselves (fetched_sha256 equals the sha256
     stated on the resolution), the source's first public time equals outcome_known_at, the event result it shows equals
@@ -633,13 +686,69 @@ def source_review_ok(res, review):
     try:
         if ts(review["public_at"]) != ts(res.get("outcome_known_at")):
             why.append("source first-public time differs from outcome_known_at")
-        ts(review["reviewed_at"])
+        at = ts(review["reviewed_at"])
+        if at < ts(res.get("outcome_known_at")) or at < ts(res.get("resolved_at")):
+            why.append("reviewed_at before outcome_known_at/resolved_at (review could not have seen the outcome)")
+        if at > (now or _utcnow()):
+            why.append("reviewed_at is in the future relative to the audit")
     except (ValueError, TypeError):
         why.append("review times unreadable")
     return why
 
 
-def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_reviews=None):
+REVIEW_CONTENT_KEYS = ("source_url", "fetched_sha256", "public_at", "outcome")
+
+
+def authenticated_reviews(proof, trusted):
+    """({question_id: [review]}, {comment_id: reason}) from API-fetched comments. Only an unedited comment in TRUSTED_REPO
+    by a TRUSTED_REVIEWERS login with a commit-pinned evidence blob whose fetched bytes hash to fetched_sha256 counts;
+    reviewer and reviewed_at come from the server (author login, created_at), never from the body."""
+    found, rejected = {}, {}
+    if not trusted:
+        return found, rejected
+    evidence = proof.get("review_evidence") or {}
+    for c in proof.get("review_comments") or []:
+        body = parse_review_comment(c.get("body"))
+        ref = (body or {}).get("evidence_ref")
+        why = None
+        if proof.get("repo") != TRUSTED_REPO or not str(c.get("html_url") or "").startswith("https://github.com/%s/" % TRUSTED_REPO):
+            why = "comment not in the trusted repo"
+        elif c.get("login") not in TRUSTED_REVIEWERS:
+            why = "author %r not an allow-listed reviewer" % (c.get("login"),)
+        elif not c.get("updated_at") or c.get("updated_at") != c.get("created_at"):
+            why = "comment edited or edit state unknown"
+        elif body is None:
+            why = "no single %s line" % REVIEW_LINE_PREFIX
+        elif not IMMUTABLE_EVIDENCE.fullmatch(str(ref)):
+            why = "evidence_ref is not a commit-SHA-pinned blob URL in the trusted repo"
+        elif not evidence.get(ref) or evidence[ref] != body.get("fetched_sha256"):
+            why = "fetched evidence blob sha256 != fetched_sha256"
+        if why:
+            rejected[c.get("id")] = why
+            continue
+        found.setdefault(body.get("question_id"), []).append(
+            dict(body, reviewer=c["login"], reviewed_at=c["created_at"], comment_id=c.get("id")))
+    return found, rejected
+
+
+def review_conflicts(claimed, authenticated):
+    """Errors for duplicate/conflicting reviews of one question (fail closed: never pick one silently)."""
+    errors, by_q = [], {}
+    for x in claimed:
+        by_q.setdefault(x.get("question_id"), {"claimed": [], "authenticated": []})["claimed"].append(x)
+    for q, xs in authenticated.items():
+        by_q.setdefault(q, {"claimed": [], "authenticated": []})["authenticated"].extend(xs)
+    for q, d in sorted(by_q.items(), key=lambda kv: str(kv[0])):
+        for kind in ("claimed", "authenticated"):
+            if len(d[kind]) > 1:
+                errors.append("%s: %d %s source reviews (duplicates are not resolved silently)" % (q, len(d[kind]), kind))
+        contents = {canonical([x.get(k) for k in REVIEW_CONTENT_KEYS]) for x in d["claimed"] + d["authenticated"]}
+        if len(contents) > 1:
+            errors.append("%s: conflicting source reviews (url/digest/public time/outcome differ)" % q)
+    return errors
+
+
+def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_reviews=None, now=None):
     report = validate(records, manifest, raw_text)
     errors = list(report["errors"])
     commit = None
@@ -660,8 +769,14 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_rev
                     errors.append("%s: %s completed after committed_at" % (r["question_id"], a))
             except (KeyError, ValueError):
                 errors.append("%s: %s completion time unreadable" % (r["question_id"], a))
-    reviews = {x.get("question_id"): x for x in (source_reviews or []) if isinstance(x, dict)}
-    seen, status, unsourced, source_status = set(), {}, [], {}
+    claimed_list = list(source_reviews or [])
+    if any(not isinstance(x, dict) for x in claimed_list):
+        errors.append("source review records must be JSON objects")
+        claimed_list = [x for x in claimed_list if isinstance(x, dict)]
+    auth, auth_rejected = authenticated_reviews(proof, trusted)
+    errors.extend(review_conflicts(claimed_list, auth))
+    claimed = {x.get("question_id"): x for x in claimed_list}  # duplicates already reported as errors above
+    seen, status, unsourced, source_status, review_why = set(), {}, [], {}, {}
     for res in resolutions:
         q = res.get("question_id")
         if set(res) - RESOLUTION_KEYS:
@@ -686,15 +801,21 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_rev
             continue
         status[q] = "committed_before_resolution"
         if res.get("outcome_known_at"):
-            # Outcome-source status is "unverified" by default: URL shape + a 64-hex string prove nothing. Only a matching
-            # independent review record (trusted proof only) can upgrade it; otherwise the row is sensitivity-only.
-            review = reviews.get(q)
-            why = source_review_ok(res, review) if trusted else ["offline/untrusted proof: sources cannot be verified"]
-            if why:
-                unsourced.append(q)
-                source_status[q] = "unverified"
+            # Outcome-source status is "unverified" by default: URL shape + a 64-hex string prove nothing. A matching local
+            # review is only "claimed" (self-asserted, sensitivity-only). Strict needs an "authenticated" review: an
+            # API-fetched, unedited, allow-listed comment with a hash-checked immutable evidence blob (trusted proof only).
+            if not trusted:
+                unsourced.append(q); source_status[q] = "unverified"
+                review_why[q] = ["offline/untrusted proof: sources cannot be verified"]
                 continue
-            source_status[q] = "reviewed"
+            a_why = source_review_ok(res, (auth.get(q) or [None])[0], now)
+            if a_why:
+                c_why = source_review_ok(res, claimed.get(q), now)
+                unsourced.append(q)
+                source_status[q] = "claimed" if not c_why else "unverified"
+                review_why[q] = ["authenticated: " + w for w in a_why] + ["claimed: " + w for w in c_why]
+                continue
+            source_status[q] = "authenticated"
             try:
                 known = ts(res["outcome_known_at"])
                 if known > resolved:
@@ -718,8 +839,12 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_rev
             "llm_unverified_reasons": llm_why + prov_why,
             "outcome_known_unsourced_ids": sorted(unsourced),
             "outcome_source_status": {q: source_status.get(q, "unverified") for q in status},
-            "outcome_known_note": "outcome sources are unverified by default; strict needs an independent review record "
-                                  "(source_reviews) whose digest, public time and event result all match the resolution",
+            "source_review_claimed_ids": sorted(q for q, s in source_status.items() if s == "claimed"),
+            "source_review_authenticated_ids": sorted(q for q, s in source_status.items() if s == "authenticated"),
+            "source_review_reasons": review_why, "review_comments_rejected": auth_rejected,
+            "outcome_known_note": "outcome sources are unverified by default; a local review (--source-reviews) is only "
+                                  "'claimed' (sensitivity-only); strict needs an 'authenticated' review comment (unedited, "
+                                  "allow-listed author, commit-pinned evidence blob whose sha256 matches) fetched from the API",
             "resolved": len(seen), "records": len(records), "proof_status": status,
             "strict_ids": strict, "sensitivity_ids": sens}
 
@@ -764,8 +889,10 @@ def _proof_args(sp):
     file and is only ever reported as unverified."""
     sp.add_argument("--repo"); sp.add_argument("--run-id"); sp.add_argument("--artifact-id")
     sp.add_argument("--comment-id"); sp.add_argument("--plan-comment-id")
-    sp.add_argument("--source-reviews", help="JSONL of independent outcome-source review records (see source_review_ok); "
-                    "without it every outcome source stays unverified and rows are sensitivity-only")
+    sp.add_argument("--source-reviews", help="JSONL of local outcome-source review records (see source_review_ok); "
+                    "self-asserted, so at most 'claimed' -> sensitivity-only, never strict")
+    sp.add_argument("--review-comment-id", action="append", default=[],
+                    help="issue/PR comment id carrying a PRAXIS-SOURCE-REVIEW line (repeatable); fetched from the API")
     sp.add_argument("--proof-json", help="offline proof file: treated as UNVERIFIED (never strict/prospective)")
 
 
@@ -779,7 +906,8 @@ def _get_proof(args, manifest, records):
         if not (args.repo and args.run_id and args.artifact_id):
             raise ValueError("--repo, --run-id and --artifact-id are all required to re-fetch API evidence")
         return collect_proof(manifest, args.repo, args.run_id, args.artifact_id, args.comment_id,
-                             plan_comment_id=args.plan_comment_id, records=records)
+                             plan_comment_id=args.plan_comment_id, records=records,
+                             review_comment_ids=getattr(args, "review_comment_id", None) or ())
     if args.proof_json:
         return json.loads(Path(args.proof_json).read_text(encoding="utf-8"))
     return None
