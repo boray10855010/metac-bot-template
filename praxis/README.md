@@ -35,5 +35,8 @@ Exactly: id (YYYY-MM-DD plus descriptive slug), hypothesis, modules (1–4 metho
   `praxis/reports/power_pr1_holdout.json` (retrospective; calibrator-vs-market variance only).
 - Outcome-source reviews: local `--source-reviews` JSONL is only *claimed* (sensitivity-only); strict needs
   *authenticated* review comments (`--review-comment-id`), see `praxis/SOURCE_REVIEW_CHECKLIST.md`.
-  Run-bound raw prompt/response artifact: design only, `praxis/RAW_ARTIFACT_DESIGN.md` (runner change awaits approval).
+  Dynamic sources: reviewer and researcher snapshots keep separate digests; byte identity is an `exact` flag, otherwise
+  `semantic` adjudication over both hash-checked snapshots; the audit reports `source_review_exclusion` (GPT-009).
+  Run-bound raw prompt/response artifact: `praxis/RAW_ARTIFACT_DESIGN.md`; offline validator `praxis/raw_artifact.py`
+  (`validate_raw_artifact`, always exploratory; runner change awaits approval).
 - Tests: `praxis/freeze_acceptance.py`, loaded by `python -m unittest -v praxis.test_acceptance`.

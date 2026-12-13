@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 
-from praxis import benchmark, model_guard, power_analysis as pa, prospective_freeze as pf
+from praxis import benchmark, model_guard, power_analysis as pa, prospective_freeze as pf, raw_artifact as ra
 
 CONFIG = {"freeze_id": "2026-12-14-pilot", "llm_subsample_seed": 20261214, "llm_k": 3,
           "calibrator": {"version": "pr1-logistic-train-only", "a": 0.1, "b": 1.2}}
@@ -144,6 +144,119 @@ def pr1_calibrate(p, a, b, clip=0.01):  # verbatim formula of PR #1 run_scored_b
     p = min(1 - clip, max(clip, p))
     z = a + b * math.log(p / (1 - p))
     return 1 / (1 + math.exp(-z)) if z >= 0 else math.exp(z) / (1 + math.exp(z))
+
+
+def raw_fixture(attempt=2):
+    """Offline fixture of a run-bound raw artifact (2 questions x 2 arms + 1 failed request); no model was called."""
+    files, reqs = {}, []
+    plan = [("q00", "llm_baseline", 200), ("q00", "llm_candidate", 200), ("q01", "llm_baseline", 429),
+            ("q01", "llm_baseline", 200), ("q01", "llm_candidate", 200)]
+    for i, (q, a, status) in enumerate(plan):
+        rid = "r%02d" % i
+        req = json.dumps({"model": MODEL, "messages": [{"role": "user", "content": "fixture %s %s" % (q, a)}]}).encode()
+        usage = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0}
+        resp = (json.dumps({"id": "gen-%s" % rid, "model": MODEL, "usage": usage, "choices": []}) if status == 200
+                else json.dumps({"error": {"code": 429, "message": "rate limited"}})).encode()
+        rp, sp = "raw/%s.request.json" % rid, "raw/%s.response.json" % rid
+        files[rp], files[sp] = req, resp
+        r = {"request_id": rid, "question_id": q, "arm": a, "model": MODEL, "http_status": status,
+             "started_at": "2026-12-20T01:0%d:00Z" % i, "completed_at": "2026-12-20T01:0%d:30Z" % i,
+             "request_path": rp, "response_path": sp}
+        r.update({"provider_response_id": "gen-%s" % rid, "usage": usage} if status == 200 else {"error": "HTTP 429 rate limited"})
+        reqs.append(r)
+    manifest = {"schema": "praxis-raw/1", "repo": pf.TRUSTED_REPO, "run_id": "5001", "run_attempt": attempt, "head_sha": "f" * 40,
+                "model": MODEL, "request_count": 5, "success_count": 4, "failure_count": 1, "requests": reqs,
+                "files": {p: hashlib.sha256(b).hexdigest() for p, b in files.items()}}
+    expected = {"repo": pf.TRUSTED_REPO, "run_id": "5001", "run_attempt": attempt, "head_sha": "f" * 40}
+    artifact = {"name": "praxis-raw-5001-%d" % attempt, "created_at": "2026-12-20T01:20:00Z",
+                "workflow_run": {"id": 5001, "head_sha": "f" * 40}}
+    att = {"run_attempt": attempt, "status": "completed", "conclusion": "success", "head_sha": "f" * 40,
+           "run_started_at": "2026-12-20T00:59:00Z", "updated_at": "2026-12-20T01:25:00Z"}
+    return manifest, files, expected, artifact, att
+
+
+class RawArtifactGPT009(unittest.TestCase):
+    """praxis/raw_artifact.validate_raw_artifact: offline, exploratory-only checks of a future run-bound artifact."""
+
+    def check(self, manifest, files, expected, artifact, attempt):
+        rep = ra.validate_raw_artifact(manifest, files, expected, artifact, attempt)
+        self.assertEqual((rep["evidence_level"], rep["strict"], rep["llm_output_provenance_verified"]), ("exploratory", False, False))
+        return rep
+
+    def test_gpt009_raw_artifact_valid_fixture_is_still_exploratory(self):
+        rep = self.check(*raw_fixture())
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual((rep["requests"], rep["successes"], rep["failures"]), (5, 4, 1))
+
+    def test_gpt009_raw_artifact_rerun_attempt_mismatch_rejected(self):
+        """Counterexample: same run_id re-run; an attempt-1 artifact must not be accepted for pinned attempt 2."""
+        m1, f1, _, a1, _ = raw_fixture(attempt=1)
+        _, _, exp2, a2, att2 = raw_fixture(attempt=2)
+        cases = {"manifest_from_attempt1": (m1, f1, exp2, a2, att2),
+                 "artifact_name_attempt1": (raw_fixture()[0], raw_fixture()[1], exp2, a1, att2),
+                 "artifact_created_before_attempt2": (raw_fixture()[0], raw_fixture()[1], exp2, dict(a2, created_at="2026-12-20T00:50:00Z"), att2),
+                 "api_attempt_is_other": (raw_fixture()[0], raw_fixture()[1], exp2, a2, dict(att2, run_attempt=1)),
+                 "attempt_failed": (raw_fixture()[0], raw_fixture()[1], exp2, a2, dict(att2, conclusion="failure")),
+                 "no_attempt_evidence": (raw_fixture()[0], raw_fixture()[1], exp2, a2, None),
+                 "attempt_as_string": (dict(raw_fixture()[0], run_attempt="2"), raw_fixture()[1], exp2, a2, att2),
+                 "other_head": (raw_fixture()[0], raw_fixture()[1], dict(exp2, head_sha="0" * 40), a2, att2)}
+        for name, args in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.check(*args)["ok"])
+
+    def test_gpt009_raw_artifact_duplicate_ids_and_count_mismatch_rejected(self):
+        m, f, e, a, t = raw_fixture()
+        dup = dict(m, requests=m["requests"][:-1] + [dict(m["requests"][-1], request_id="r00")])
+        rep = self.check(dup, f, e, a, t)
+        self.assertFalse(rep["ok"]); self.assertTrue(any("duplicate request_id" in x for x in rep["errors"]))
+        two_ok = dict(m, requests=m["requests"][:3] + [dict(m["requests"][3], arm="llm_baseline"), dict(m["requests"][4], arm="llm_baseline")])
+        rep = self.check(two_ok, f, e, a, t)
+        self.assertTrue(any("second successful response" in x for x in rep["errors"]))
+        for name, mm in {"count_high": dict(m, request_count=6), "count_low": dict(m, request_count=4),
+                         "failures_hidden": dict(m, failure_count=0, success_count=5),
+                         "dropped_failed_request": dict(m, requests=[r for r in m["requests"] if r["http_status"] == 200])}.items():
+            with self.subTest(name):
+                self.assertFalse(self.check(mm, f, e, a, t)["ok"])
+        # a retried request (429 then 200 for the same question/arm) is allowed and counted as a failure record
+        self.assertTrue(self.check(m, f, e, a, t)["ok"])
+
+    def test_gpt009_raw_artifact_missing_fields_rejected(self):
+        m, f, e, a, t = raw_fixture()
+        for k in ra.MANIFEST_KEYS:
+            with self.subTest(manifest=k):
+                self.assertFalse(self.check({x: v for x, v in m.items() if x != k}, f, e, a, t)["ok"])
+        for k in ra.REQUEST_KEYS + ("provider_response_id", "usage"):
+            with self.subTest(request=k):
+                reqs = [dict((x, v) for x, v in m["requests"][0].items() if x != k)] + m["requests"][1:]
+                self.assertFalse(self.check(dict(m, requests=reqs), f, e, a, t)["ok"])
+        no_err = [m["requests"][0], m["requests"][1], {x: v for x, v in m["requests"][2].items() if x != "error"}] + m["requests"][3:]
+        self.assertFalse(self.check(dict(m, requests=no_err), f, e, a, t)["ok"])
+        # body/manifest disagreement and tampered or unlisted files
+        bad_id = [dict(m["requests"][0], provider_response_id="gen-other")] + m["requests"][1:]
+        self.assertFalse(self.check(dict(m, requests=bad_id), f, e, a, t)["ok"])
+        self.assertFalse(self.check(m, dict(f, **{"raw/r00.response.json": b"{}"}), e, a, t)["ok"])
+        self.assertFalse(self.check(m, dict(f, **{"raw/extra.json": b"{}"}), e, a, t)["ok"])
+        self.assertFalse(self.check(m, {k: v for k, v in f.items() if k != "raw/r01.request.json"}, e, a, t)["ok"])
+
+    def test_gpt009_raw_artifact_secrets_and_headers_rejected_without_echo(self):
+        m, f, e, a, t = raw_fixture()
+        fake_or = "sk-or-v1-" + "0123456789abcdef" * 4  # synthetic, not a real key
+        fake_bearer = "Bearer " + "abcDEF0123456789" * 2
+        for name, secret in {"openrouter_key": fake_or, "bearer": fake_bearer, "github_pat": "ghp_" + "A1b2C3d4" * 5}.items():
+            with self.subTest(name):
+                req = json.dumps({"model": MODEL, "messages": [{"role": "user", "content": "x"}], "note": secret}).encode()
+                ff = dict(f, **{"raw/r00.request.json": req})
+                mm = dict(m, files=dict(m["files"], **{"raw/r00.request.json": hashlib.sha256(req).hexdigest()}))
+                rep = self.check(mm, ff, e, a, t)
+                self.assertFalse(rep["ok"]); self.assertTrue(any("secret-like text" in x for x in rep["errors"]))
+                self.assertNotIn(secret, json.dumps(rep))  # the finding never repeats the secret
+        hdr = json.dumps({"model": MODEL, "messages": [], "headers": {"X-Title": "praxis"}}).encode()
+        ff = dict(f, **{"raw/r00.request.json": hdr})
+        mm = dict(m, files=dict(m["files"], **{"raw/r00.request.json": hashlib.sha256(hdr).hexdigest()}))
+        rep = self.check(mm, ff, e, a, t)
+        self.assertTrue(any("forbidden header/token field" in x for x in rep["errors"]))
+        rep = self.check(dict(m, requests=[dict(m["requests"][0], headers={"a": "b"})] + m["requests"][1:]), f, e, a, t)
+        self.assertFalse(rep["ok"])
+        self.assertNotIn("raw_artifact", pf.__dict__)  # validator is not wired into audit_proof / strict output
 
 
 class ProspectiveFreeze(unittest.TestCase):
@@ -668,6 +781,122 @@ class ProspectiveFreeze(unittest.TestCase):
         ok = pf.audit_proof(records, manifest, with_reviews(proof, res, created="2026-12-14T11:00:00Z"), res)
         self.assertEqual(len(ok["strict_ids"]), 12)  # boundary: reviewed exactly at resolution is allowed
         self.assertEqual(pf.audit_proof(records, manifest, with_reviews(proof, res), res, now=pf.ts("2027-01-01T00:00:00Z"))["strict_ids"], [])
+
+    # ----- GPT-009: dynamic sources (two snapshots, semantic adjudication) and exclusion reporting -----
+    def _semantic(self, res, reviewer_digest, researcher_digest=None, rref=None, rdigest=None, **over):
+        """Authenticated-comment fixture where the reviewer's own snapshot differs from the researcher's (dynamic HTML)."""
+        rref = rref or "https://github.com/%s/blob/%s/praxis/evidence/researcher.html" % (pf.TRUSTED_REPO, EVIDENCE_SHA)
+        body = dict(dict(fetched_sha256=reviewer_digest, researcher_evidence_ref=rref,
+                         researcher_snapshot_sha256=researcher_digest or res[0]["outcome_known_source_sha256"],
+                         source_consistent=True, adjudication_note="same article; ads/timestamps differ"), **over)
+        rc = review_comments(res, digest=reviewer_digest, **body)
+        rc["review_evidence"][rref] = rdigest or res[0]["outcome_known_source_sha256"]
+        return rc
+
+    def test_gpt009_dynamic_html_reviewer_snapshot_differs(self):
+        """Counterexample reproduced on f91ef0a: researcher and blind reviewer download the same dynamic page, bytes differ
+        (ad slot, render time). Old code: 0/12 authenticated, ok=True, no exclusion count anywhere. Now the review can be
+        adjudicated semantically over two retained, hash-checked snapshots, and exclusions are counted."""
+        records, manifest = build()
+        researcher = b"<html>result: YES <span>ad-1234</span> generated 10:45:01</html>"
+        reviewer = b"<html>result: YES <span>ad-9876</span> generated 11:20:44</html>"
+        h_res, h_rev = hashlib.sha256(researcher).hexdigest(), hashlib.sha256(reviewer).hexdigest()
+        proof = proof_for(records, manifest, uploaded="2026-12-14T10:30:00Z")
+        res = [dict(x, outcome_known_source_sha256=h_res) for x in
+               resolutions(records, resolved="2026-12-14T11:00:00Z", known="2026-12-14T10:45:00Z")]
+        # byte-identity only (old requirement): excluded, but now visibly counted
+        rep = pf.audit_proof(records, manifest, with_reviews(proof, res, fetched_sha256=h_rev, digest=h_rev), res)
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual(rep["strict_ids"], [])
+        ex = rep["source_review_exclusion"]
+        self.assertEqual((ex["reached_source_check"], ex["authenticated"], ex["excluded"], ex["exclusion_rate"]), (12, 0, 12, 1.0))
+        self.assertEqual(sum(ex["excluded_by_reason"].values()), 12)
+        self.assertTrue(all("semantic adjudication" in k for k in ex["excluded_by_reason"]))
+        # semantic adjudication over both snapshots, end-to-end through collect_proof (two blobs fetched + hashed)
+        with tempfile.TemporaryDirectory() as d:
+            pf.write_freeze(d, records, manifest)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr(pf.RECORDS_FILE, (Path(d) / pf.RECORDS_FILE).read_text())
+                z.writestr(pf.MANIFEST_FILE, (Path(d) / pf.MANIFEST_FILE).read_text())
+        R = pf.TRUSTED_REPO
+        ref = "https://github.com/%s/blob/%s/praxis/evidence/reviewer.html" % (R, EVIDENCE_SHA)
+        api = {"repos/%s/actions/runs/1" % R: {"id": 1, "head_sha": "abc", "status": "completed", "conclusion": "success", "updated_at": "2026-12-14T10:30:00Z"},
+               "repos/%s/actions/artifacts/9" % R: {"id": 9, "created_at": "2026-12-14T10:29:00Z", "updated_at": "2026-12-14T10:29:30Z",
+                                                  "expired": False, "workflow_run": {"id": 1, "head_sha": "abc"}},
+               "repos/%s/contents/praxis/evidence/reviewer.html?ref=%s" % (R, EVIDENCE_SHA): {"encoding": "base64", "content": base64.b64encode(reviewer).decode()},
+               "repos/%s/contents/praxis/evidence/researcher.html?ref=%s" % (R, EVIDENCE_SHA): {"encoding": "base64", "content": base64.b64encode(researcher).decode()}}
+        two = res[:2]
+        for c in self._semantic(two, h_rev, ref=ref)["review_comments"]:
+            api["repos/%s/issues/comments/%s" % (R, c["id"])] = {"id": int(c["id"]), "user": {"login": c["login"]},
+                "html_url": c["html_url"], "created_at": c["created_at"], "updated_at": c["updated_at"], "body": c["body"]}
+        proof2 = pf.collect_proof(manifest, R, 1, 9, get_json=api.__getitem__, get_bytes=lambda p: buf.getvalue(), review_comment_ids=["900", "901"])
+        self.assertEqual(sorted(proof2["review_evidence"].values()), sorted([h_res, h_rev]))
+        rep = pf.audit_proof(records, manifest, proof2, two)
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual(rep["strict_ids"], ["q00", "q01"])
+        self.assertEqual(rep["source_review_match"], {"q00": "semantic", "q01": "semantic"})
+        self.assertEqual(rep["digest_exact_match_ids"], []); self.assertEqual(rep["semantic_adjudicated_ids"], ["q00", "q01"])
+        self.assertEqual(rep["source_review_exclusion"]["exclusion_rate"], 0.0)
+        # the researcher blob at the pinned commit is not the researcher's snapshot -> not authenticated
+        api["repos/%s/contents/praxis/evidence/researcher.html?ref=%s" % (R, EVIDENCE_SHA)]["content"] = base64.b64encode(b"other").decode()
+        proof3 = pf.collect_proof(manifest, R, 1, 9, get_json=api.__getitem__, get_bytes=lambda p: buf.getvalue(), review_comment_ids=["900"])
+        rep = pf.audit_proof(records, manifest, proof3, two)
+        self.assertEqual(rep["strict_ids"], []); self.assertIn("researcher snapshot", rep["review_comments_rejected"]["900"])
+
+    def test_gpt009_semantic_adjudication_requirements(self):
+        records, manifest, proof, res = self._strict_setup()
+        h_rev = "ab" * 32
+        self.assertEqual(len(pf.audit_proof(records, manifest, cdict(proof, **self._semantic(res, h_rev)), res)["strict_ids"]), 12)
+        R = pf.TRUSTED_REPO
+        cases = {"source_not_consistent": dict(source_consistent=False), "consistent_as_string": dict(source_consistent="true"),
+                 "empty_note": dict(adjudication_note=" "), "no_researcher_ref": dict(researcher_evidence_ref=None),
+                 "researcher_digest_not_resolution": dict(researcher_snapshot_sha256="ef" * 32),
+                 "outcome_differs": dict(outcome=2), "public_time_differs": dict(public_at="2026-12-14T10:46:00Z"),
+                 "url_differs": dict(source_url="https://other.invalid/x"), "reviewer_digest_not_hex": dict(fetched_sha256="xyz")}
+        for name, over in cases.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, cdict(proof, **self._semantic(res, h_rev, **over)), res)
+                self.assertEqual(rep["strict_ids"], []); self.assertEqual(rep["source_review_exclusion"]["excluded"], 12)
+        for name, kw in {"researcher_ref_branch": dict(rref="https://github.com/%s/blob/main/praxis/evidence/r.html" % R),
+                         "researcher_blob_mismatch": dict(rdigest="12" * 32)}.items():
+            with self.subTest(name):
+                rep = pf.audit_proof(records, manifest, cdict(proof, **self._semantic(res, h_rev, **kw)), res)
+                self.assertEqual(rep["strict_ids"], []); self.assertEqual(len(rep["review_comments_rejected"]), 12)
+        # local JSONL semantic review: still only claimed (sensitivity), never strict
+        local = reviews_for(res, fetched_sha256=h_rev, researcher_snapshot_sha256=res[0]["outcome_known_source_sha256"],
+                            researcher_evidence_ref="reviews/researcher.html", source_consistent=True, adjudication_note="ok")
+        rep = pf.audit_proof(records, manifest, proof, res, source_reviews=local)
+        self.assertEqual(len(rep["source_review_claimed_ids"]), 12); self.assertEqual(rep["strict_ids"], [])
+        # shipped default (empty allow-list): semantic comments authenticate nothing
+        with patch.object(pf, "TRUSTED_REVIEWERS", frozenset()):
+            rep = pf.audit_proof(records, manifest, cdict(proof, **self._semantic(res, h_rev)), res)
+            self.assertEqual(rep["strict_ids"], []); self.assertEqual(rep["source_review_exclusion"]["exclusion_rate"], 1.0)
+
+    def test_gpt009_exact_flag_conflicts_and_exclusion_report(self):
+        records, manifest, proof, res = self._strict_setup()
+        exact = review_comments(res[:3])
+        sem = self._semantic(res[3:6], "ab" * 32)
+        for i, c in enumerate(sem["review_comments"]):
+            c["id"] = str(950 + i)
+        mixed = cdict(proof, review_comments=exact["review_comments"] + sem["review_comments"],
+                      review_evidence=dict(exact["review_evidence"], **sem["review_evidence"]))
+        rep = pf.audit_proof(records, manifest, mixed, res)
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual(len(rep["strict_ids"]), 6)
+        self.assertEqual(rep["digest_exact_match_ids"], ["q00", "q01", "q02"])
+        self.assertEqual(rep["semantic_adjudicated_ids"], ["q03", "q04", "q05"])
+        ex = rep["source_review_exclusion"]
+        self.assertEqual((ex["outcome_known_rows"], ex["authenticated"], ex["excluded"], ex["exclusion_rate"]), (12, 6, 6, 0.5))
+        self.assertEqual(ex["excluded_by_reason"], {"no independent review record": 6})
+        self.assertEqual(ex["excluded_by_status"], {"claimed": 0, "unverified": 6})
+        # offline proof: everything excluded, reason stated
+        off = pf.audit_proof(records, manifest, dict(mixed), res)["source_review_exclusion"]
+        self.assertEqual(off["excluded"], 12); self.assertIn("offline/untrusted proof: sources cannot be verified", off["excluded_by_reason"])
+        # a local review that differs from the authenticated one only in the reviewer's own snapshot digest is no conflict
+        local = reviews_for(res[3:4], fetched_sha256="cd" * 32)
+        self.assertTrue(pf.audit_proof(records, manifest, cdict(proof, **self._semantic(res[3:4], "ab" * 32)), res, source_reviews=local)["ok"])
+        # ...but a different outcome is
+        bad = pf.audit_proof(records, manifest, cdict(proof, **self._semantic(res[3:4], "ab" * 32)), res,
+                             source_reviews=[dict(local[0], outcome=1 - local[0]["outcome"])])
+        self.assertFalse(bad["ok"]); self.assertTrue(any("q03: conflicting source reviews" in e for e in bad["errors"]))
 
     def test_gpt006_collect_proof_fetches_llm_runs_and_plan_comment(self):
         records, manifest = build()

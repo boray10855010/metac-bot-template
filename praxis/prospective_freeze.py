@@ -45,6 +45,20 @@ GPT-008 additions (source reviews; checklist in praxis/SOURCE_REVIEW_CHECKLIST.m
   * Duplicate or conflicting reviews for one question_id (in either source, or claimed vs authenticated) are errors.
   * reviewed_at must be tz-aware, not before outcome_known_at or resolved_at, and not after the audit time.
 
+GPT-009 additions (dynamic sources; raw-artifact validator in praxis/raw_artifact.py):
+  * Two raw snapshots, two digests. outcome_known_source_sha256 (resolution) = the researcher's snapshot; fetched_sha256
+    (review) = the reviewer's own snapshot. A dynamic page re-fetched later rarely has identical bytes (timestamps, ads,
+    session), so byte identity is no longer required:
+      exact    : fetched_sha256 == outcome_known_source_sha256 (one blob serves both).
+      semantic : digests differ; the review must also pin the researcher snapshot (researcher_evidence_ref, commit-pinned
+                 blob whose fetched bytes hash to researcher_snapshot_sha256 == outcome_known_source_sha256), state
+                 source_consistent: true and a non-empty adjudication_note. outcome, public_at (== outcome_known_at) and
+                 source_url must still match exactly. Both blobs are hash-checked for authenticated reviews.
+    The match type is reported per question (source_review_match, digest_exact_match_ids), so strict results can be
+    re-run on exact-only rows. Everything else (allow-list, unedited comment, server time, duplicates) is unchanged.
+  * source_review_exclusion reports how many outcome-known rows reached the source check, how many were authenticated,
+    and how many were excluded, by status and by primary reason (exclusion is not random; report it).
+
 CLI:
     python -m praxis.prospective_freeze plan CANDIDATES.jsonl CONFIG.json
     python -m praxis.prospective_freeze build CANDIDATES.jsonl CONFIG.json OUTDIR [--llm LLM.jsonl] [--plan-sha256 HEX]
@@ -533,19 +547,25 @@ def parse_review_comment(body):
     return obj if isinstance(obj, dict) else None
 
 
+EVIDENCE_REF_KEYS = ("evidence_ref", "researcher_evidence_ref")  # reviewer snapshot, researcher snapshot (GPT-009)
+
+
 def collect_review_comments(repo, comment_ids, get_json=_gh_json):
-    """Fetch review comments and, for commit-pinned evidence_ref blobs in TRUSTED_REPO, the blob bytes' sha256."""
+    """Fetch review comments and, for commit-pinned evidence blobs in TRUSTED_REPO (the reviewer's snapshot and, when
+    given, the researcher's snapshot), the blob bytes' sha256."""
     comments, evidence = [], {}
     for cid in comment_ids:
         c = get_json("repos/%s/issues/comments/%s" % (repo, cid))
         comments.append({"id": str(c["id"]), "login": (c.get("user") or {}).get("login"), "html_url": c.get("html_url"),
                          "created_at": c.get("created_at"), "updated_at": c.get("updated_at"), "body": c.get("body", "")})
-        ref = (parse_review_comment(c.get("body")) or {}).get("evidence_ref")
-        m = IMMUTABLE_EVIDENCE.fullmatch(str(ref)) if repo == TRUSTED_REPO else None
-        if m and ref not in evidence:
-            blob = get_json("repos/%s/contents/%s?ref=%s" % (repo, quote(unquote(m.group(2))), m.group(1)))
-            data = base64.b64decode(blob.get("content") or "") if blob.get("encoding") == "base64" else None
-            evidence[ref] = hashlib.sha256(data).hexdigest() if data else None
+        body = parse_review_comment(c.get("body")) or {}
+        for key in EVIDENCE_REF_KEYS:
+            ref = body.get(key)
+            m = IMMUTABLE_EVIDENCE.fullmatch(str(ref)) if (ref and repo == TRUSTED_REPO) else None
+            if m and ref not in evidence:
+                blob = get_json("repos/%s/contents/%s?ref=%s" % (repo, quote(unquote(m.group(2))), m.group(1)))
+                data = base64.b64decode(blob.get("content") or "") if blob.get("encoding") == "base64" else None
+                evidence[ref] = hashlib.sha256(data).hexdigest() if data else None
     return comments, evidence
 
 
@@ -679,8 +699,21 @@ def source_review_ok(res, review, now=None):
     h = res.get("outcome_known_source_sha256")
     if review["source_url"] != res.get("outcome_known_source_url") or urlsplit(str(review["source_url"])).scheme != "https":
         why.append("review source_url differs from resolution or is not https")
-    if not (isinstance(h, str) and HEX64.fullmatch(h) and review["fetched_sha256"] == h):
-        why.append("independently fetched digest differs from the stated digest")
+    if not (isinstance(h, str) and HEX64.fullmatch(h)):
+        why.append("resolution has no valid researcher snapshot digest (outcome_known_source_sha256)")
+    elif not (isinstance(review["fetched_sha256"], str) and HEX64.fullmatch(review["fetched_sha256"])):
+        why.append("reviewer snapshot digest (fetched_sha256) is not 64 hex")
+    elif review_match(res, review) != "exact":
+        # GPT-009: digests differ (normal for dynamic pages) -> semantic adjudication of BOTH retained snapshots required
+        if review.get("researcher_snapshot_sha256") != h:
+            why.append("reviewer snapshot digest differs from researcher digest and researcher_snapshot_sha256 does not "
+                       "name the resolution's snapshot (semantic adjudication incomplete)")
+        if review.get("researcher_evidence_ref") in (None, ""):
+            why.append("semantic adjudication needs researcher_evidence_ref (retained researcher snapshot)")
+        if review.get("source_consistent") is not True:
+            why.append("semantic adjudication needs source_consistent: true")
+        if not (isinstance(review.get("adjudication_note"), str) and review["adjudication_note"].strip()):
+            why.append("semantic adjudication needs a non-empty adjudication_note")
     if type(review["outcome"]) is not int or review["outcome"] != res.get("outcome"):
         why.append("event result shown by source differs from resolution outcome")
     try:
@@ -696,7 +729,18 @@ def source_review_ok(res, review, now=None):
     return why
 
 
-REVIEW_CONTENT_KEYS = ("source_url", "fetched_sha256", "public_at", "outcome")
+def review_match(res, review):
+    """'exact' (reviewer bytes == researcher bytes), 'semantic' (different bytes, researcher snapshot named) or None."""
+    h = res.get("outcome_known_source_sha256")
+    if not isinstance(review, dict) or not isinstance(h, str):
+        return None
+    if review.get("fetched_sha256") == h:
+        return "exact"
+    return "semantic" if review.get("researcher_snapshot_sha256") == h else None
+
+
+# Semantic content only: two honest reviewers of a dynamic page will have different snapshot digests (GPT-009).
+REVIEW_CONTENT_KEYS = ("source_url", "public_at", "outcome")
 
 
 def authenticated_reviews(proof, trusted):
@@ -723,6 +767,12 @@ def authenticated_reviews(proof, trusted):
             why = "evidence_ref is not a commit-SHA-pinned blob URL in the trusted repo"
         elif not evidence.get(ref) or evidence[ref] != body.get("fetched_sha256"):
             why = "fetched evidence blob sha256 != fetched_sha256"
+        elif body.get("researcher_evidence_ref") not in (None, ""):
+            rref = body["researcher_evidence_ref"]
+            if not IMMUTABLE_EVIDENCE.fullmatch(str(rref)):
+                why = "researcher_evidence_ref is not a commit-SHA-pinned blob URL in the trusted repo"
+            elif not evidence.get(rref) or evidence[rref] != body.get("researcher_snapshot_sha256"):
+                why = "fetched researcher snapshot blob sha256 != researcher_snapshot_sha256"
         if why:
             rejected[c.get("id")] = why
             continue
@@ -746,6 +796,27 @@ def review_conflicts(claimed, authenticated):
         if len(contents) > 1:
             errors.append("%s: conflicting source reviews (url/digest/public time/outcome differ)" % q)
     return errors
+
+
+def source_review_exclusion(resolutions, status, source_status, review_why):
+    """Counts for the non-random exclusion GPT-009 asked to report. Denominator = resolved rows with an outcome_known_at
+    that passed the commit/resolution checks (i.e. reached the outcome-source check)."""
+    checked = [q for q in source_status]
+    auth = [q for q in checked if source_status[q] == "authenticated"]
+    excluded = [q for q in checked if source_status[q] != "authenticated"]
+    by_reason = {}
+    for q in excluded:
+        reasons = review_why.get(q) or ["unknown"]
+        key = reasons[0][len("authenticated: "):] if reasons[0].startswith("authenticated: ") else reasons[0]
+        by_reason[key] = by_reason.get(key, 0) + 1  # primary (first) reason per excluded row
+    with_known = {x.get("question_id") for x in resolutions if x.get("outcome_known_at")}
+    return {"outcome_known_rows": len(with_known), "reached_source_check": len(checked),
+            "not_checked_rejected_earlier": len([q for q in with_known if q not in source_status]),
+            "authenticated": len(auth), "excluded": len(excluded),
+            "exclusion_rate": round(len(excluded) / len(checked), 6) if checked else None,
+            "excluded_by_status": {s: sum(1 for q in excluded if source_status[q] == s) for s in ("claimed", "unverified")},
+            "excluded_by_reason": dict(sorted(by_reason.items())),
+            "no_outcome_known_at": sum(1 for x in resolutions if not x.get("outcome_known_at"))}
 
 
 def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_reviews=None, now=None):
@@ -776,7 +847,7 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_rev
     auth, auth_rejected = authenticated_reviews(proof, trusted)
     errors.extend(review_conflicts(claimed_list, auth))
     claimed = {x.get("question_id"): x for x in claimed_list}  # duplicates already reported as errors above
-    seen, status, unsourced, source_status, review_why = set(), {}, [], {}, {}
+    seen, status, unsourced, source_status, review_why, match = set(), {}, [], {}, {}, {}
     for res in resolutions:
         q = res.get("question_id")
         if set(res) - RESOLUTION_KEYS:
@@ -816,6 +887,7 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_rev
                 review_why[q] = ["authenticated: " + w for w in a_why] + ["claimed: " + w for w in c_why]
                 continue
             source_status[q] = "authenticated"
+            match[q] = review_match(res, auth[q][0])
             try:
                 known = ts(res["outcome_known_at"])
                 if known > resolved:
@@ -830,6 +902,7 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_rev
                 status[q] = "rejected"
     strict = sorted(q for q, s in status.items() if s == "committed_before_outcome_known")
     sens = sorted(q for q, s in status.items() if s == "committed_before_resolution")
+    exclusion = source_review_exclusion(resolutions, status, source_status, review_why)
     if not trusted:  # offline JSON is never evidence: nothing is strict, everything is unverified
         status = {q: "unverified" for q in status}
         strict, sens = [], []
@@ -842,6 +915,10 @@ def audit_proof(records, manifest, proof, resolutions, raw_text=None, source_rev
             "source_review_claimed_ids": sorted(q for q, s in source_status.items() if s == "claimed"),
             "source_review_authenticated_ids": sorted(q for q, s in source_status.items() if s == "authenticated"),
             "source_review_reasons": review_why, "review_comments_rejected": auth_rejected,
+            "source_review_match": {q: match[q] for q in sorted(match)},
+            "digest_exact_match_ids": sorted(q for q, m in match.items() if m == "exact"),
+            "semantic_adjudicated_ids": sorted(q for q, m in match.items() if m == "semantic"),
+            "source_review_exclusion": exclusion,
             "outcome_known_note": "outcome sources are unverified by default; a local review (--source-reviews) is only "
                                   "'claimed' (sensitivity-only); strict needs an 'authenticated' review comment (unedited, "
                                   "allow-listed author, commit-pinned evidence blob whose sha256 matches) fetched from the API",
