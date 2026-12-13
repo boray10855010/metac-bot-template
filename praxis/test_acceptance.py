@@ -36,6 +36,16 @@ class Acceptance(unittest.TestCase):
         for r in [self.response(finish="length"),self.response(content=""),self.response(content='{"forecast":0.1,"forecast":0.9,"rationale":"x","method_audit":{}}'),self.response(content='{} {}')]:
             with self.subTest(r=r), self.assertRaises(ValueError):
                 self.arm(r)
+    def test_missing_audit_retains_forecast(self):
+        output=io.StringIO()
+        response=self.response(content='{"forecast":0.7,"rationale":"test"}')
+        with patch.dict(runner.os.environ, {"OPENROUTER_API_KEY":"offline-placeholder"}, clear=True), patch.object(runner,"urlopen",return_value=io.StringIO(json.dumps(response))), redirect_stdout(output):
+            with self.assertRaisesRegex(ValueError,"missing method audit"):
+                runner.run_arm({"type":"binary","url":"offline"}, "fixture", "test", "candidate")
+        records=[json.loads(x) for x in output.getvalue().splitlines()]
+        self.assertEqual(records[-1]["kind"],"result")
+        self.assertEqual(records[-1]["result"]["forecast"],0.7)
+        self.assertFalse(records[-1]["method_audit_valid"])
     def test_forecast_shapes(self):
         self.assertFalse(runner.valid_forecast({"type":"binary"},True))
         self.assertFalse(runner.valid_forecast({"type":"multiple","options":["a","b"]},{"a":.8,"b":.8}))
