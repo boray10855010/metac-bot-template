@@ -21,3 +21,10 @@ EPISTEME + LOGOS may expose weak justification, while PHENOMENON + ONTOS critiqu
 ## Plan contract
 
 Exactly: id (YYYY-MM-DD plus descriptive slug), hypothesis, modules (1–4 method names), candidate_instruction (max 1500 chars), expected_effect, falsifier, prior_review. Text only; no commands, tool calls or executable code. A plan is an experimental revision, not a validated promotion. Previous results must be reviewed before advancing. If incomplete or inaccessible, report that fact and do not start another run.
+
+
+## Retrospective resolved-binary benchmark (first scored run)
+
+`praxis/run_scored_benchmark.py fetch` pulls real resolved binary markets from the public Manifold Markets API (no key; the anonymous Metaculus API hides resolutions and community-prediction history). `score` is offline and deterministic: strict chronological split (every train `resolved_at` < every holdout `forecast_at`), `baseline` = train base rate, `reference` = market probability after the last bet before `forecast_at` (= min(close, resolution) minus 7 days), `candidate` = logistic recalibration of `reference` fitted on train only; then `praxis/benchmark.py` scores the holdout. Outputs: `praxis/data/resolved_binary_raw.jsonl`, `praxis/data/resolved_binary_benchmark.jsonl`, `praxis/reports/first_scored_run.json`. CI re-runs `score --check`.
+
+This is a RETROSPECTIVE historical dataset, not prospective performance. `event_group` = market creator (proxy cluster; cross-creator correlation on the same event is not captured). Some markets may have had their outcome effectively known before `forecast_at` but resolved later. It is not a live authorization.

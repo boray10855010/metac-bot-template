@@ -1,0 +1,63 @@
+{
+  "kind": "retrospective_historical_benchmark",
+  "retrospective": true,
+  "prospective_claim": false,
+  "data_source": "Manifold Markets public API (api.manifold.markets/v0), resolved BINARY cpmm-1 MANA markets",
+  "model_requests": 0,
+  "cost_usd": 0,
+  "raw_rows": 1442,
+  "train_rows": 873,
+  "holdout_rows": 520,
+  "dropped_overlap_rows": 49,
+  "train_event_groups": 479,
+  "max_train_resolved_at": "2024-12-21T22:14:35.806Z",
+  "min_holdout_forecast_at": "2024-12-25T04:59:00.000Z",
+  "model": {
+    "baseline": "train base rate (constant)",
+    "reference": "Manifold market probability after the last bet before forecast_at",
+    "candidate": "logistic recalibration of reference fitted on train only: sigmoid(a + b*logit(clip(reference,0.01,0.99)))",
+    "base_rate": 0.413516609392898,
+    "a": 0.49384590161855924,
+    "b": 1.1353230787071502,
+    "split_cutoff": "2024-12-25T04:59:00Z"
+  },
+  "benchmark": {
+    "eligible": 520,
+    "paired": 520,
+    "coverage": 1.0,
+    "event_groups": 301,
+    "metrics": {
+      "baseline": {
+        "brier": 0.23718906698130768,
+        "log_loss": 0.6673415317437966
+      },
+      "candidate": {
+        "brier": 0.0816825015916404,
+        "log_loss": 0.26539054319971933
+      },
+      "reference": {
+        "brier": 0.08320086443495961,
+        "log_loss": 0.2710127395860715
+      }
+    },
+    "gain_lower_95_cluster_bootstrap": {
+      "baseline": 0.13924042497199818,
+      "reference": -0.002581396923613999
+    },
+    "historical_gate": false,
+    "live_authorized": false,
+    "warning": "Historical data can be memorized by models; require prospective evaluation and verified competition rules. This gate is not a live authorization."
+  },
+  "supplementary_brier_gain_ci": {
+    "baseline": {
+      "point": 0.1555065653896673,
+      "lower_95": 0.13924042497199818,
+      "upper_95": 0.17187311375899048
+    },
+    "reference": {
+      "point": 0.0015183628433192312,
+      "lower_95": -0.002526395996196685,
+      "upper_95": 0.00538208027388304
+    }
+  }
+}

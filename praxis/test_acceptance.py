@@ -77,5 +77,58 @@ class Acceptance(unittest.TestCase):
         with self.assertRaises(ValueError):
             benchmark.evaluate([dict(row,evidence_max_at=row["resolved_at"])])
 
+
+class RetrospectiveBenchmark(unittest.TestCase):
+    """Real resolved public-market dataset (offline; reads committed files only)."""
+    @classmethod
+    def setUpClass(cls):
+        from pathlib import Path
+        from praxis import run_scored_benchmark as rsb
+        cls.rsb = rsb
+        load = lambda path: [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x.strip()]
+        cls.raw = load(rsb.RAW)
+        cls.rows = load(rsb.SCORED)
+        cls.report = json.loads(Path(rsb.REPORT).read_text(encoding="utf-8"))
+        cls.train = [r for r in cls.rows if r["split"] == "train"]
+        cls.holdout = [r for r in cls.rows if r["split"] == "holdout"]
+    def test_dataset_format(self):
+        self.assertGreaterEqual(len(self.holdout), benchmark.MIN_TEST)
+        self.assertGreaterEqual(len({r["event_group"] for r in self.holdout}), 30)
+        self.assertEqual(len({r["id"] for r in self.rows}), len(self.rows))
+        for r in self.rows:
+            self.assertTrue(r["retrospective"])
+            self.assertTrue(r["source"].startswith("https://manifold.markets/"))
+            self.assertTrue(r["question"])
+            self.assertIn(r["outcome"], (0, 1))
+            self.assertIs(type(r["outcome"]), int)
+            for k in ("baseline", "candidate", "reference"):
+                self.assertTrue(benchmark.probability(r[k]), (r["id"], k))
+    def test_no_temporal_leakage(self):
+        ts = benchmark.timestamp
+        for r in self.raw:
+            self.assertTrue(ts(r["evidence_max_at"]) < ts(r["forecast_at"]) < ts(r["resolved_at"]), r["id"])
+            self.assertTrue(ts(r["created_at"]) < ts(r["forecast_at"]), r["id"])
+        self.assertLess(max(ts(r["resolved_at"]) for r in self.train), min(ts(r["forecast_at"]) for r in self.holdout))
+    def test_candidate_fitted_on_train_only(self):
+        train, holdout, model = self.rsb.build(self.raw)
+        self.assertEqual([r["id"] for r in train + holdout], [r["id"] for r in self.rows])
+        a, b = self.rsb.fit_recalibration([r for r in self.rows if r["split"] == "train"])
+        self.assertAlmostEqual(a, model["a"], places=9)
+        self.assertAlmostEqual(b, model["b"], places=9)
+        poisoned = [dict(r, outcome=1 - r["outcome"]) if r["id"] in {h["id"] for h in holdout} else r for r in self.raw]
+        _, _, model2 = self.rsb.build(poisoned)
+        self.assertAlmostEqual(model["a"], model2["a"], places=12)
+        self.assertAlmostEqual(model["b"], model2["b"], places=12)
+    def test_benchmark_scores_reproduce_report(self):
+        result = benchmark.evaluate(self.rows)
+        self.assertTrue(self.rsb.close(result, self.report["benchmark"]))
+        self.assertEqual(result["paired"], len(self.holdout))
+        self.assertEqual(result["coverage"], 1.0)
+        self.assertFalse(result["live_authorized"])
+        self.assertEqual(self.report["model_requests"], 0)
+        self.assertEqual(self.report["cost_usd"], 0)
+        self.assertTrue(self.report["retrospective"])
+        self.assertFalse(self.report["prospective_claim"])
+
 if __name__=="__main__":
     unittest.main()
