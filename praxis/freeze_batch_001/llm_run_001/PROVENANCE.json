@@ -1,0 +1,14 @@
+{
+ "limitations": [
+  "no GitHub artifact (praxis_core.yaml has no upload step); provenance = Actions job log, which expires per repo log retention",
+  "raw_manifest.json was written inside the job (sha256 in summary.json) but not uploaded",
+  "job exit code 1 by design: 1 baseline forecast truncated_or_empty (finish_reason=error); no retry"
+ ],
+ "plan_comment": "https://github.com/boray10855010/metac-bot-template/pull/4#issuecomment-7700274505 (created 2026-12-14T13:20:38Z, unedited at run start)",
+ "run_id": 49295896815,
+ "run_url": "https://github.com/boray10855010/metac-bot-template/actions/runs/49295896815",
+ "schema": "praxis-freeze-llm-provenance/1",
+ "source": "job log zip from GET /repos/boray10855010/metac-bot-template/actions/runs/49295896815/logs, sha256 35cba41bba67fac032138674491d27515c463994d6b98e7e7f68a023f33dad06 (downloaded 2026-12-14 ~13:40Z); lines with kind=result / kind=raw / kind=summary extracted verbatim (JSON re-serialised with sort_keys)",
+ "trigger_commit": "40ed619b828b8de5dc91f0cf7005534b9693bf87",
+ "workflow": ".github/workflows/praxis_core.yaml"
+}
