@@ -185,7 +185,8 @@ class RawArtifactGPT009(unittest.TestCase):
 
     def test_gpt009_raw_artifact_valid_fixture_is_still_exploratory(self):
         rep = self.check(*raw_fixture())
-        self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual((rep["requests"], rep["successes"], rep["failures"]), (5, 4, 1))
+        self.assertTrue(rep["format_ok"], rep["errors"]); self.assertFalse(rep["ok"])  # no budget pinned -> ok False (GPT-010)
+        self.assertEqual((rep["requests"], rep["successes"], rep["failures"]), (5, 4, 1))
 
     def test_gpt009_raw_artifact_rerun_attempt_mismatch_rejected(self):
         """Counterexample: same run_id re-run; an attempt-1 artifact must not be accepted for pinned attempt 2."""
@@ -201,13 +202,13 @@ class RawArtifactGPT009(unittest.TestCase):
                  "other_head": (raw_fixture()[0], raw_fixture()[1], dict(exp2, head_sha="0" * 40), a2, att2)}
         for name, args in cases.items():
             with self.subTest(name):
-                self.assertFalse(self.check(*args)["ok"])
+                self.assertFalse(self.check(*args)["format_ok"])
 
     def test_gpt009_raw_artifact_duplicate_ids_and_count_mismatch_rejected(self):
         m, f, e, a, t = raw_fixture()
         dup = dict(m, requests=m["requests"][:-1] + [dict(m["requests"][-1], request_id="r00")])
         rep = self.check(dup, f, e, a, t)
-        self.assertFalse(rep["ok"]); self.assertTrue(any("duplicate request_id" in x for x in rep["errors"]))
+        self.assertFalse(rep["format_ok"]); self.assertTrue(any("duplicate request_id" in x for x in rep["errors"]))
         two_ok = dict(m, requests=m["requests"][:3] + [dict(m["requests"][3], arm="llm_baseline"), dict(m["requests"][4], arm="llm_baseline")])
         rep = self.check(two_ok, f, e, a, t)
         self.assertTrue(any("second successful response" in x for x in rep["errors"]))
@@ -215,27 +216,27 @@ class RawArtifactGPT009(unittest.TestCase):
                          "failures_hidden": dict(m, failure_count=0, success_count=5),
                          "dropped_failed_request": dict(m, requests=[r for r in m["requests"] if r["http_status"] == 200])}.items():
             with self.subTest(name):
-                self.assertFalse(self.check(mm, f, e, a, t)["ok"])
+                self.assertFalse(self.check(mm, f, e, a, t)["format_ok"])
         # a retried request (429 then 200 for the same question/arm) is allowed and counted as a failure record
-        self.assertTrue(self.check(m, f, e, a, t)["ok"])
+        self.assertTrue(self.check(m, f, e, a, t)["format_ok"])
 
     def test_gpt009_raw_artifact_missing_fields_rejected(self):
         m, f, e, a, t = raw_fixture()
         for k in ra.MANIFEST_KEYS:
             with self.subTest(manifest=k):
-                self.assertFalse(self.check({x: v for x, v in m.items() if x != k}, f, e, a, t)["ok"])
+                self.assertFalse(self.check({x: v for x, v in m.items() if x != k}, f, e, a, t)["format_ok"])
         for k in ra.REQUEST_KEYS + ("provider_response_id", "usage"):
             with self.subTest(request=k):
                 reqs = [dict((x, v) for x, v in m["requests"][0].items() if x != k)] + m["requests"][1:]
-                self.assertFalse(self.check(dict(m, requests=reqs), f, e, a, t)["ok"])
+                self.assertFalse(self.check(dict(m, requests=reqs), f, e, a, t)["format_ok"])
         no_err = [m["requests"][0], m["requests"][1], {x: v for x, v in m["requests"][2].items() if x != "error"}] + m["requests"][3:]
-        self.assertFalse(self.check(dict(m, requests=no_err), f, e, a, t)["ok"])
+        self.assertFalse(self.check(dict(m, requests=no_err), f, e, a, t)["format_ok"])
         # body/manifest disagreement and tampered or unlisted files
         bad_id = [dict(m["requests"][0], provider_response_id="gen-other")] + m["requests"][1:]
-        self.assertFalse(self.check(dict(m, requests=bad_id), f, e, a, t)["ok"])
-        self.assertFalse(self.check(m, dict(f, **{"raw/r00.response.json": b"{}"}), e, a, t)["ok"])
-        self.assertFalse(self.check(m, dict(f, **{"raw/extra.json": b"{}"}), e, a, t)["ok"])
-        self.assertFalse(self.check(m, {k: v for k, v in f.items() if k != "raw/r01.request.json"}, e, a, t)["ok"])
+        self.assertFalse(self.check(dict(m, requests=bad_id), f, e, a, t)["format_ok"])
+        self.assertFalse(self.check(m, dict(f, **{"raw/r00.response.json": b"{}"}), e, a, t)["format_ok"])
+        self.assertFalse(self.check(m, dict(f, **{"raw/extra.json": b"{}"}), e, a, t)["format_ok"])
+        self.assertFalse(self.check(m, {k: v for k, v in f.items() if k != "raw/r01.request.json"}, e, a, t)["format_ok"])
 
     def test_gpt009_raw_artifact_secrets_and_headers_rejected_without_echo(self):
         m, f, e, a, t = raw_fixture()
@@ -247,7 +248,7 @@ class RawArtifactGPT009(unittest.TestCase):
                 ff = dict(f, **{"raw/r00.request.json": req})
                 mm = dict(m, files=dict(m["files"], **{"raw/r00.request.json": hashlib.sha256(req).hexdigest()}))
                 rep = self.check(mm, ff, e, a, t)
-                self.assertFalse(rep["ok"]); self.assertTrue(any("secret-like text" in x for x in rep["errors"]))
+                self.assertFalse(rep["format_ok"]); self.assertTrue(any("secret-like text" in x for x in rep["errors"]))
                 self.assertNotIn(secret, json.dumps(rep))  # the finding never repeats the secret
         hdr = json.dumps({"model": MODEL, "messages": [], "headers": {"X-Title": "praxis"}}).encode()
         ff = dict(f, **{"raw/r00.request.json": hdr})
@@ -255,8 +256,146 @@ class RawArtifactGPT009(unittest.TestCase):
         rep = self.check(mm, ff, e, a, t)
         self.assertTrue(any("forbidden header/token field" in x for x in rep["errors"]))
         rep = self.check(dict(m, requests=[dict(m["requests"][0], headers={"a": "b"})] + m["requests"][1:]), f, e, a, t)
-        self.assertFalse(rep["ok"])
+        self.assertFalse(rep["format_ok"])
         self.assertNotIn("raw_artifact", pf.__dict__)  # validator is not wired into audit_proof / strict output
+
+
+BUDGET = {"model": MODEL, "max_requests": 4, "max_questions": 2, "question_ids": ["q00", "q01"],
+          "arms": ["llm_baseline", "llm_candidate"], "max_tokens": 12000}
+
+
+def budget_fixture():
+    """raw_fixture without the 429 retry: exactly 2 questions x 2 arms = 4 requests (within README's four-request cap)."""
+    m, f, e, a, t = raw_fixture()
+    reqs = [r for r in m["requests"] if r["request_id"] != "r02"]
+    f = {k: v for k, v in f.items() if not k.startswith("raw/r02.")}
+    m = dict(m, requests=reqs, request_count=4, success_count=4, failure_count=0,
+             files={k: v for k, v in m["files"].items() if not k.startswith("raw/r02.")})
+    return m, f, e, a, t
+
+
+def add_request(m, f, rid, q, arm, status=200, body=None, start="2026-12-20T01:10:00Z", end="2026-12-20T01:10:30Z", model=MODEL):
+    """Append one request record + files (hashes kept consistent so only the budget, not the format, is at issue)."""
+    body = body if body is not None else {"model": model, "max_tokens": 12000, "messages": [{"role": "user", "content": "fixture %s %s" % (q, arm)}]}
+    usage = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0}
+    rp, sp = "raw/%s.request.json" % rid, "raw/%s.response.json" % rid
+    req = json.dumps(body).encode()
+    resp = (json.dumps({"id": "gen-" + rid, "model": model, "usage": usage, "choices": []}) if status == 200
+            else json.dumps({"error": {"code": status}})).encode()
+    r = {"request_id": rid, "question_id": q, "arm": arm, "model": model, "http_status": status, "started_at": start,
+         "completed_at": end, "request_path": rp, "response_path": sp}
+    r.update({"provider_response_id": "gen-" + rid, "usage": usage} if status == 200 else {"error": "HTTP %d" % status})
+    f = dict(f, **{rp: req, sp: resp})
+    ok = m["success_count"] + (status == 200)
+    m = dict(m, requests=m["requests"] + [r], request_count=m["request_count"] + 1, success_count=ok,
+             failure_count=m["failure_count"] + (status != 200), files=dict(m["files"], **{rp: hashlib.sha256(req).hexdigest(), sp: hashlib.sha256(resp).hexdigest()}))
+    return m, f
+
+
+def set_body(m, f, rid, body):
+    path = "raw/%s.request.json" % rid
+    data = json.dumps(body).encode()
+    return dict(m, files=dict(m["files"], **{path: hashlib.sha256(data).hexdigest()})), dict(f, **{path: data})
+
+
+class RawArtifactBudgetGPT010(unittest.TestCase):
+    """GPT-010: budget audit separated from format/binding; offline counterexamples, fake data, zero model calls."""
+
+    def run_(self, m, f, e, a, t, budget=BUDGET):
+        rep = ra.validate_raw_artifact(m, f, e, a, t, budget=budget)
+        self.assertEqual((rep["evidence_level"], rep["strict"], rep["llm_output_provenance_verified"]), ("exploratory", False, False))
+        self.assertEqual((rep["budget"]["evidence_level"], rep["budget"]["strict"]), ("exploratory", False))
+        self.assertEqual(rep["ok"], rep["format_ok"] and rep["budget_ok"])
+        return rep
+
+    def over(self, rep, text):
+        self.assertTrue(rep["format_ok"], rep["errors"])  # the format check alone would have passed
+        self.assertFalse(rep["budget_ok"]); self.assertFalse(rep["ok"])
+        self.assertTrue(any(text in x for x in rep["budget_errors"]), rep["budget_errors"])
+
+    def test_gpt010_within_budget_fixture_ok_but_exploratory(self):
+        m, f, e, a, t = budget_fixture()
+        body = lambda r: {"model": MODEL, "max_tokens": 12000, "messages": [{"role": "user", "content": "fixture %s %s" % (r["question_id"], r["arm"])}]}
+        for r in m["requests"]:
+            m, f = set_body(m, f, r["request_id"], body(r))
+        rep = self.run_(m, f, e, a, t)
+        self.assertTrue(rep["ok"], (rep["errors"], rep["budget_errors"]))
+        self.assertEqual((rep["budget"]["request_total"], rep["budget"]["questions"]), (4, ["q00", "q01"]))
+
+    def test_gpt010_unpinned_budget_fails_closed(self):
+        m, f, e, a, t = budget_fixture()
+        for b in (None, {}, {"model": MODEL, "max_requests": 4}, dict(BUDGET, max_requests=0), dict(BUDGET, max_questions="2")):
+            with self.subTest(b=b):
+                rep = self.run_(m, f, e, a, t, budget=b)
+                self.assertTrue(rep["format_ok"]); self.assertFalse(rep["budget_ok"]); self.assertFalse(rep["ok"])
+
+    def test_gpt010_fifth_request_over_budget(self):
+        b = dict(BUDGET, max_tokens=None)
+        # (a) GPT-009 retry fixture: 4 successes + 1 preserved 429 = 5 provider calls; format ok, budget not
+        self.over(self.run_(*raw_fixture(), budget=b), "5 requests")
+        # (b) a fifth call (failed HTTP 500) on an already-used question/arm still counts against the cap
+        m, f, e, a, t = budget_fixture()
+        m, f = add_request(m, f, "r09", "q00", "llm_candidate", status=500)
+        self.over(self.run_(m, f, e, a, t, budget=b), "> max_requests 4")
+        # (c) self-reported count above cap is flagged by budget even though format also rejects the mismatch
+        m, f, e, a, t = budget_fixture()
+        rep = self.run_(dict(m, request_count=5), f, e, a, t, budget=b)
+        self.assertFalse(rep["format_ok"]); self.assertTrue(any("over budget" in x for x in rep["budget_errors"]))
+
+    def test_gpt010_third_question_over_budget(self):
+        m, f, e, a, t = budget_fixture()
+        m, f = add_request(m, f, "r09", "q02", "llm_baseline")
+        b = dict(BUDGET, max_requests=6, question_ids=None, max_tokens=None)  # isolate the question cap from the request cap
+        self.over(self.run_(m, f, e, a, t, budget=b), "3 distinct questions > max_questions 2")
+        rep = self.run_(m, f, e, a, t, budget=dict(b, max_questions=3, question_ids=["q00", "q01"]))
+        self.over(rep, "question q02 not in pinned question_ids")
+
+    def test_gpt010_request_outside_attempt_window(self):
+        b = dict(BUDGET, max_tokens=None)
+        cases = {"started_before_run_started_at": dict(started_at="2026-12-20T00:58:00Z"),
+                 "completed_after_artifact_created_at": dict(completed_at="2026-12-20T01:21:00Z"),  # still < attempt updated_at
+                 "both_after_artifact": dict(started_at="2026-12-20T01:22:00Z", completed_at="2026-12-20T01:23:00Z")}
+        for name, over in cases.items():
+            with self.subTest(name):
+                m, f, e, a, t = budget_fixture()
+                m = dict(m, requests=[dict(m["requests"][0], **over)] + m["requests"][1:])
+                self.over(self.run_(m, f, e, a, t, budget=b), "outside attempt window")
+        m, f, e, a, t = budget_fixture()
+        rep = self.run_(m, f, e, a, None, budget=b)  # no attempt evidence: window cannot be audited -> budget fails closed
+        self.assertFalse(rep["budget_ok"]); self.assertTrue(any("cannot be audited" in x for x in rep["budget_errors"]))
+
+    def test_gpt010_request_body_model_and_plan_mismatch(self):
+        b = dict(BUDGET, max_tokens=None)
+        m, f, e, a, t = budget_fixture()
+        mm, ff = set_body(m, f, "r00", {"model": "openai/gpt-4o", "messages": [{"role": "user", "content": "x"}]})
+        rep = self.run_(mm, ff, e, a, t, budget=b)
+        self.over(rep, "request body model != pinned model")
+        self.assertTrue(any("request body model != record model" in x for x in rep["budget_errors"]))
+        # manifest/record/body all agree on another model: format passes, budget rejects against the PINNED model
+        self.over(self.run_(m, f, e, a, t, budget=dict(b, model="other/free-model:free")), "manifest model != pinned model")
+        # body unparseable -> model unauditable
+        mm, ff = set_body(m, f, "r01", "not-an-object")
+        self.over(self.run_(mm, ff, e, a, t, budget=b), "request body missing or not a JSON object")
+        # plan: candidate request must carry the pinned instruction; plan_id must match the manifest
+        instr = {"llm_candidate": "PLAN-2026-12-13-premise-audit instruction"}
+        self.over(self.run_(m, f, e, a, t, budget=dict(b, arm_instructions=instr)), "lacks the pinned instruction")
+        good = {"model": MODEL, "messages": [{"role": "system", "content": instr["llm_candidate"]}, {"role": "user", "content": "q"}]}
+        for rid in ("r01", "r04"):
+            m, f = set_body(m, f, rid, good)
+        self.assertTrue(self.run_(m, f, e, a, t, budget=dict(b, arm_instructions=instr))["budget_ok"])
+        self.over(self.run_(m, f, e, a, t, budget=dict(b, plan_id="2026-12-13-premise-audit")), "plan_id != pinned plan_id")
+        self.assertTrue(self.run_(dict(m, plan_id="2026-12-13-premise-audit"), f, e, a, t,
+                                  budget=dict(b, plan_id="2026-12-13-premise-audit"))["budget_ok"])
+        # max_tokens above the pinned cap
+        m, f, e, a, t = budget_fixture()
+        mm, ff = set_body(m, f, "r00", {"model": MODEL, "max_tokens": 64000, "messages": []})
+        self.over(self.run_(mm, ff, e, a, t, budget=dict(b, max_tokens=12000)), "max_tokens")
+
+    def test_gpt010_budget_audit_has_no_network_and_is_not_wired_into_freeze(self):
+        with patch.object(socket, "socket", side_effect=AssertionError("network used")), \
+                patch.object(urllib.request, "urlopen", side_effect=AssertionError("network used")):
+            self.run_(*budget_fixture())
+        self.assertNotIn("raw_artifact", pf.__dict__)
 
 
 class ProspectiveFreeze(unittest.TestCase):

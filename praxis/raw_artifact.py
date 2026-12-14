@@ -15,6 +15,12 @@ Inputs
 A re-run keeps the same run_id, and the artifact API's workflow_run carries no attempt number, so the attempt is bound by
 three independent facts: the manifest's run_attempt, the artifact name praxis-raw-<run_id>-<run_attempt>, and the
 artifact's created_at lying inside that attempt's [run_started_at, updated_at] window.
+
+GPT-010: the result has two separate verdicts. format_ok/errors = format and run/attempt binding; budget_ok/
+budget_errors (audit_budget) = request cap, question cap, request-BODY model/plan vs a budget pinned before the run,
+and every request's started/completed time inside [attempt.run_started_at, artifact.created_at]. ok = both. With no
+pinned budget, budget_ok is False (fail closed), so ok can no longer be read as "stayed within the experiment budget"
+unless the budget was actually audited.
 """
 import hashlib
 import json
@@ -42,6 +48,7 @@ SECRET_PATTERNS = (
 )
 SAFE_PATH = re.compile(r"raw/[A-Za-z0-9._\-]+")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+BUDGET_KEYS = ("model", "max_requests", "max_questions")
 
 
 def _ts(value):
@@ -74,15 +81,17 @@ def _forbidden(obj, where="$"):
     return out
 
 
-def validate_raw_artifact(manifest, files, expected, artifact=None, attempt=None):
+def validate_raw_artifact(manifest, files, expected, artifact=None, attempt=None, budget=None):
     errors = []
     report = {"evidence_level": "exploratory", "strict": False, "llm_output_provenance_verified": False,
               "note": "offline engineering check only; never strict, never sets provenance (GPT-009)"}
     if not isinstance(manifest, dict):
-        return dict(report, ok=False, errors=["manifest is not a JSON object"])
+        return dict(report, ok=False, format_ok=False, budget_ok=False, errors=["manifest is not a JSON object"],
+                    budget_errors=["not audited: manifest unreadable"])
     errors += ["manifest missing %s" % k for k in MANIFEST_KEYS if manifest.get(k) in (None, "")]
     if errors:
-        return dict(report, ok=False, errors=errors)
+        return dict(report, ok=False, format_ok=False, budget_ok=False, errors=errors,
+                    budget_errors=["not audited: manifest incomplete"])
     exp = dict(expected or {})
     if manifest["schema"] != SCHEMA:
         errors.append("manifest schema %r != %r" % (manifest["schema"], SCHEMA))
@@ -205,4 +214,90 @@ def validate_raw_artifact(manifest, files, expected, artifact=None, attempt=None
     for path, data in sorted(files.items()):
         findings += secret_findings(path, data)
     errors += ["secret-like text (%s) in %s: do not publish this artifact" % (name, label) for label, name in findings]
-    return dict(report, ok=not errors, errors=errors, requests=len(reqs), successes=n_ok, failures=n_fail)
+    fmt = dict(report, format_ok=not errors, errors=errors, requests=len(reqs), successes=n_ok, failures=n_fail)
+    bud = audit_budget(manifest, files, budget, artifact, attempt)
+    # `ok` now means BOTH format/binding and budget passed (GPT-010): a well-formed artifact that overspent is not ok.
+    return dict(fmt, budget_ok=bud["budget_ok"], budget_errors=bud["budget_errors"], budget=bud,
+                ok=fmt["format_ok"] and bud["budget_ok"])
+
+
+def audit_budget(manifest, files, budget, artifact=None, attempt=None):
+    """Budget audit, separate from the format/binding check (GPT-010). Offline, exploratory, never strict.
+
+    budget is pinned BEFORE the run (plan comment / freeze), never read from the artifact:
+      required: model, max_requests, max_questions
+      optional: question_ids (allow-list), arms (allow-list), max_tokens, plan_id (must equal manifest plan_id),
+                arm_instructions {arm: text that must appear verbatim in that arm's request messages}
+    Every request record counts against max_requests, failed ones included (a failed/retried call still hits the
+    provider). Per-request times must lie in [attempt.run_started_at, artifact.created_at] (created_at is itself
+    bounded by the attempt's updated_at in the format check). The request BODY (not only the manifest record) is parsed:
+    its model must equal the pinned model. Source of the default numbers: praxis/README.md ("Maximum four requests per
+    run") and run_experiment.py (max_requests=4, two PRACTICE_IDS x two arms); praxis/plan.json does NOT state them.
+    """
+    errs = []
+    out = {"evidence_level": "exploratory", "strict": False, "budget_pinned": None}
+    if not isinstance(budget, dict) or any(budget.get(k) in (None, "") for k in BUDGET_KEYS):
+        return dict(out, budget_ok=False, budget_errors=["budget not pinned (need %s); budget not audited" % ", ".join(BUDGET_KEYS)])
+    b = dict(budget)
+    out["budget_pinned"] = {k: b[k] for k in sorted(b)}
+    if not all(type(b[k]) is int and b[k] > 0 for k in ("max_requests", "max_questions")):
+        return dict(out, budget_ok=False, budget_errors=["max_requests/max_questions must be positive ints"])
+    m = manifest if isinstance(manifest, dict) else {}
+    reqs = [r for r in (m.get("requests") if isinstance(m.get("requests"), list) else []) if isinstance(r, dict)]
+    files = dict(files or {})
+    # ---- request / question counts ---------------------------------------------------------------------------
+    claimed = m.get("request_count") if type(m.get("request_count")) is int else 0
+    n_req = max(len(reqs), claimed)
+    if n_req > b["max_requests"]:
+        errs.append("over budget: %d requests (records %d, manifest request_count %r) > max_requests %d"
+                    % (n_req, len(reqs), m.get("request_count"), b["max_requests"]))
+    qids = sorted({str(r.get("question_id")) for r in reqs})
+    if len(qids) > b["max_questions"]:
+        errs.append("over budget: %d distinct questions > max_questions %d" % (len(qids), b["max_questions"]))
+    if b.get("question_ids") is not None:
+        errs += ["question %s not in pinned question_ids" % q for q in qids if q not in {str(x) for x in b["question_ids"]}]
+    if b.get("arms") is not None:
+        errs += ["arm %s not in pinned arms" % a for a in sorted({str(r.get("arm")) for r in reqs}) if a not in set(b["arms"])]
+    # ---- model / plan -----------------------------------------------------------------------------------------
+    if m.get("model") != b["model"]:
+        errs.append("manifest model != pinned model")
+    if b.get("plan_id") is not None and m.get("plan_id") != b["plan_id"]:
+        errs.append("manifest plan_id != pinned plan_id")
+    instr = b.get("arm_instructions") or {}
+    # ---- attempt time window ----------------------------------------------------------------------------------
+    lo = hi = None
+    try:
+        lo, hi = _ts(attempt["run_started_at"]), _ts(artifact["created_at"])
+    except (KeyError, TypeError, ValueError):
+        errs.append("attempt/artifact times unavailable: per-request time window cannot be audited")
+    for i, r in enumerate(reqs):
+        tag = "request %s" % (r.get("request_id") or "[%d]" % i)
+        if r.get("model") != b["model"]:
+            errs.append("%s: record model != pinned model" % tag)
+        if lo is not None:
+            try:
+                st, ct = _ts(r.get("started_at")), _ts(r.get("completed_at"))
+                if not lo <= st <= ct <= hi:
+                    errs.append("%s: started/completed outside attempt window [run_started_at, artifact created_at]" % tag)
+            except (TypeError, ValueError):
+                errs.append("%s: times unreadable" % tag)
+        raw = files.get(r.get("request_path"))
+        try:
+            body = json.loads(raw) if raw is not None else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            errs.append("%s: request body missing or not a JSON object (model cannot be audited)" % tag); continue
+        if body.get("model") != b["model"]:
+            errs.append("%s: request body model != pinned model" % tag)
+        if body.get("model") != r.get("model"):
+            errs.append("%s: request body model != record model" % tag)
+        if b.get("max_tokens") is not None and not (type(body.get("max_tokens")) is int and body["max_tokens"] <= b["max_tokens"]):
+            errs.append("%s: request body max_tokens missing or > pinned max_tokens" % tag)
+        need = instr.get(r.get("arm"))
+        if need:
+            msgs = body.get("messages") if isinstance(body.get("messages"), list) else []
+            text = "\n".join(str(x.get("content", "")) for x in msgs if isinstance(x, dict))
+            if need not in text:
+                errs.append("%s: request body lacks the pinned instruction for arm %s (plan mismatch)" % (tag, r.get("arm")))
+    return dict(out, budget_ok=not errs, budget_errors=errs, request_total=n_req, questions=qids)

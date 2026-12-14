@@ -56,6 +56,29 @@ AWS key、private key 樣式。命中即拒絕並註明「不要公開此 artifa
 **交付定位**：驗證全過也只代表「格式與綁定一致」，仍是探索性工程結果；要把 `llm_output_provenance_verified`
 設為 true，還需 runner 實作（待核准）、把驗證器接入 `collect_proof`／`audit_proof` 並經 GPT 複審。
 
+## GPT-010 補強：預算驗收與格式驗收分離
+`validate_raw_artifact(..., budget=...)` 現在輸出兩個獨立判定：`format_ok`／`errors`（格式與 run/attempt 綁定）與
+`budget_ok`／`budget_errors`（`audit_budget`）；`ok = format_ok and budget_ok`。未固定 budget 時 `budget_ok=false`
+（fail closed），因此 `ok` 不再能被誤讀為「遵守實驗額度」。仍恆為 exploratory、strict false。
+
+**budget 須在 run 前固定（計畫留言／freeze），不得從 artifact 讀**：必填 `model, max_requests, max_questions`；
+選填 `question_ids, arms, max_tokens, plan_id, arm_instructions{arm: 必須逐字出現在該 arm 請求 messages 的文字}`。
+- 請求數：所有請求紀錄（含失敗／重試）都計入；取 `max(紀錄數, manifest request_count)` 與上限比較。
+- 題數：不重複 `question_id` 數 ≤ `max_questions`；若給 `question_ids` 則逐題須在清單內。
+- 模型：manifest model、每筆紀錄 model、**請求 body（實際送出的 JSON）的 model** 都須等於固定 model；body 無法解析即拒絕。
+- 時窗：每筆 `run_started_at ≤ started_at ≤ completed_at ≤ artifact created_at`（created_at 已在格式驗收中限制
+  ≤ attempt `updated_at`）；缺 attempt/artifact 證據則無法驗收、budget 失敗。
+
+**上限數字的出處（已查證）**：`praxis/plan.json` **沒有**寫請求或題數上限；「每 run 最多四次請求」寫在
+`praxis/README.md`，`run_experiment.py` 則以 `max_requests=4`、兩個 `PRACTICE_IDS` × 兩個 arm 實作（無重試）。
+因此預算由呼叫端以參數固定，驗證器不寫死。
+
+**與失敗重試保留的張力**：GPT-009 的重試 fixture（4 成功 + 1 筆保留的 429）格式通過，但在四次上限下
+`budget_ok=false`。這是刻意的：失敗請求同樣打到供應商、同樣計入額度。若要允許重試，須由使用者決定提高上限或
+接受重試後某 slot 無成功回應；驗證器不替使用者放寬。
+**仍不能證明**：budget 全過只代表 artifact 自述與固定預算一致；無法證明 runner 沒有在 artifact 外另發請求
+（需 runner 端計數器＋workflow 固定，待核准實作）。
+
 ## 仍然證明不了的
 - workflow 本身若被改寫可偽造 artifact；所以 runner/workflow 檔的 commit 也要在 plan 留言前固定，且 `head_sha`
   必須等於該 commit。
