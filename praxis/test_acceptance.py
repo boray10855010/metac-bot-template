@@ -5,7 +5,7 @@ import sys
 import types
 import unittest
 from unittest.mock import patch, Mock
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 
 def stub(name, **attrs):
     m = types.ModuleType(name)
@@ -58,31 +58,48 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(result["method_audit_valid"],valid)
         self.assertEqual(result["method_audit_structured"],structured)
         return result
-    def test_dict_audit(self):
-        result=self.check_audit('{"forecast":0.7,"rationale":"test","method_audit":{"limitations":"none"}}',"object",True,True)
-        self.assertEqual(result["method_audit_normalized"],{"limitations":"none"})
+    FULL_AUDIT={"evidence_limitations":"sparse","counterargument":"base rate","unit_direction_check":"probability of YES","change_reason":"none"}
+    def test_dict_audit_valid(self):
+        result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":self.FULL_AUDIT}),"object",True,True)
+        self.assertEqual(result["method_audit_normalized"],self.FULL_AUDIT)
+        self.assertEqual(result["method_audit_missing_fields"],[])
         self.assertNotIn("method_audit_issue",result)
-    def test_json_string_audit(self):
-        inner=json.dumps({"limitations":"sparse","change":"none"})
-        result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":inner}),"json_string_object",True,True)
-        self.assertEqual(result["method_audit_normalized"],{"limitations":"sparse","change":"none"})
-    def test_plain_text_audit(self):
+    def test_dict_audit_partial_fields_still_valid_but_reported(self):
+        result=self.check_audit('{"forecast":0.7,"rationale":"test","method_audit":{"evidence_limitations":"none"}}',"object",True,True)
+        self.assertEqual(result["method_audit_missing_fields"],["counterargument","unit_direction_check","change_reason"])
+    def test_json_string_object_invalid_but_normalized(self):
+        inner=json.dumps(self.FULL_AUDIT)
+        for audit in [inner,"```json\n"+inner+"\n```"]:
+            with self.subTest(audit=audit):
+                result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":audit}),"json_string_object",False,True)
+                self.assertEqual(result["method_audit_normalized"],self.FULL_AUDIT)
+                self.assertIn("wrong type: str (JSON-encoded object), expected object",result["method_audit_issue"])
+                self.assertNotIn("missing",result["method_audit_issue"])
+                self.assertEqual(result["result"]["method_audit"],audit,"raw result must be logged unchanged")
+    def test_plain_text_audit_invalid_wrong_type(self):
         text="Evidence limitations: sparse. Counterargument: none. No change from baseline."
-        result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":text}),"string",True,False)
+        result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":text}),"wrong_type",False,False)
         self.assertEqual(result["method_audit_normalized"],{"raw_text":text,"format":"string"})
-        self.assertIn("unstructured text",result["method_audit_issue"])
+        self.assertIn("wrong type: str, expected object",result["method_audit_issue"])
         self.assertNotIn("missing",result["method_audit_issue"])
-    def test_missing_audit_retains_forecast(self):
+    def test_missing_audit_invalid_retains_forecast(self):
         for content in ['{"forecast":0.7,"rationale":"test"}','{"forecast":0.7,"rationale":"test","method_audit":null}','{"forecast":0.7,"rationale":"test","method_audit":"   "}']:
             with self.subTest(content=content):
                 result=self.check_audit(content,"missing",False,False)
                 self.assertIn("missing",result["method_audit_issue"])
+                self.assertNotIn("wrong type",result["method_audit_issue"])
     def test_wrong_type_audit_distinguished_from_missing(self):
-        for audit, label in [(["a"],"list"),(3,"int"),(True,"bool"),("[1, 2]","JSON string decoding to list")]:
+        for audit, label in [(["a"],"list"),([],"list"),(3,"int"),(2.5,"float"),(True,"bool"),(False,"bool"),("[1, 2]","str (JSON-encoded list)")]:
             with self.subTest(audit=audit):
                 result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":audit}),"wrong_type",False,False)
                 self.assertIn("wrong type: "+label,result["method_audit_issue"])
                 self.assertNotIn("missing",result["method_audit_issue"])
+    def test_only_dict_is_valid(self):
+        for value in [None,"",'{"a":1}',"text",[],[{}],0,1.0,True]:
+            with self.subTest(value=value):
+                self.assertFalse(runner.evaluate_method_audit({"method_audit":value})["method_audit_valid"])
+        self.assertFalse(runner.evaluate_method_audit({})["method_audit_valid"])
+        self.assertTrue(runner.evaluate_method_audit({"method_audit":{}})["method_audit_valid"])
     def test_invalid_forecast_still_fails_with_text_audit(self):
         records, error = self.audit_run('{"forecast":1.7,"rationale":"test","method_audit":"text"}')
         self.assertIsInstance(error,ValueError)
@@ -110,8 +127,9 @@ class Acceptance(unittest.TestCase):
             except SystemExit as exc:
                 exit_code=exc.code
         return [json.loads(x) for x in output.getvalue().splitlines()], calls, exit_code
-    def test_main_text_and_missing_audit_exit_zero_no_retry(self):
-        audits=iter(["Evidence limitations: sparse.", None])
+    def main_with_audits(self, audits):
+        audits=iter(audits)
+        self.candidate_prompts=[]
         def responder(request,*a,**k):
             payload=json.loads(request.data.decode())
             system=payload["messages"][0]["content"]
@@ -122,18 +140,46 @@ class Acceptance(unittest.TestCase):
                     body["method_audit"]=audit
                 self.candidate_prompts.append(system)
             return io.StringIO(json.dumps(self.response(content=json.dumps(body))))
-        self.candidate_prompts=[]
-        records, calls, exit_code = self.run_main_mocked(responder)
+        stderr=io.StringIO()
+        with redirect_stderr(stderr):
+            records, calls, exit_code = self.run_main_mocked(responder)
+        return records, calls, exit_code, stderr.getvalue()
+    def test_main_any_audit_failure_exits_nonzero_forecasts_retained(self):
+        cases=[(["Evidence limitations: sparse.", None],{"wrong_type":1,"missing":1},2),
+               ([json.dumps(self.FULL_AUDIT), self.FULL_AUDIT],{"json_string_object":1,"object":1},1),
+               ([self.FULL_AUDIT, ["a"]],{"object":1,"wrong_type":1},1)]
+        for audits, counts, n_fail in cases:
+            with self.subTest(audits=audits):
+                records, calls, exit_code, err = self.main_with_audits(audits)
+                self.assertEqual(exit_code,1)
+                self.assertEqual(calls.call_count,4,"request cap 4, no retries")
+                self.assertEqual(sum(x["kind"]=="result" for x in records),4,"all valid forecasts retained")
+                self.assertTrue(all(x["forecast_valid"] for x in records if x["kind"]=="result"))
+                self.assertEqual(sum(x["kind"]=="failure" for x in records),0)
+                self.assertEqual(sum(x["kind"]=="audit_failure" for x in records),n_fail)
+                summary=records[-1]
+                self.assertEqual(summary["kind"],"summary")
+                self.assertEqual(summary["failures"],0,"audit failures are not forecast failures")
+                self.assertEqual(summary["audit_failures"],n_fail)
+                self.assertEqual(summary["candidate_audit_status_counts"],counts)
+                self.assertEqual(summary["submissions"],0)
+                self.assertIn("method_audit value(s) were not JSON objects",err)
+    def test_main_all_dict_audits_exit_zero(self):
+        records, calls, exit_code, err = self.main_with_audits([self.FULL_AUDIT, self.FULL_AUDIT])
         self.assertIsNone(exit_code)
         self.assertEqual(calls.call_count,4)
         self.assertEqual(sum(x["kind"]=="result" for x in records),4)
-        self.assertEqual(sum(x["kind"]=="failure" for x in records),0)
-        self.assertEqual(records[-1]["failures"],0)
-        self.assertEqual(records[-1]["candidate_audit_status_counts"],{"string":1,"missing":1})
-        self.assertEqual(records[-1]["submissions"],0)
+        summary=records[-1]
+        self.assertEqual((summary["failures"],summary["audit_failures"]),(0,0))
+        self.assertEqual(summary["candidate_audit_status_counts"],{"object":2})
+        self.assertEqual(err,"")
         self.assertEqual(len(self.candidate_prompts),2)
         for prompt in self.candidate_prompts:
-            self.assertIn("method_audit must itself be a JSON object",prompt)
+            self.assertIn("method_audit is required and must itself be a JSON object",prompt)
+            for field in runner.AUDIT_FIELDS:
+                self.assertIn(field,prompt)
+            self.assertIn("time-to-resolution",prompt)
+            self.assertIn("resolution criteria",prompt)
     def test_main_invalid_forecast_still_exits_nonzero(self):
         def responder(request,*a,**k):
             return io.StringIO(json.dumps(self.response(content='{"forecast":5,"rationale":"test","method_audit":"text"}')))
