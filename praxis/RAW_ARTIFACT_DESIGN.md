@@ -1,6 +1,6 @@
 # Run-bound raw prompt/response artifact — design only (GPT-008 open item)
 
-狀態：**runner 未實作**。實作需修改 `praxis/run_experiment.py`（及其上傳步驟所在的 workflow），兩者都須
+狀態：**runner 未接線**（GPT-011 後已有離線 recorder `praxis/raw_artifact_writer.py`，見文末；`run_experiment.py` 與 workflow 仍未改）。實作需修改 `praxis/run_experiment.py`（及其上傳步驟所在的 workflow），兩者都須
 使用者明確核准；本 PR 不改 runner、不改 workflow、不觸發實驗。GPT-009 後新增離線驗證器
 `praxis/raw_artifact.py`（`validate_raw_artifact`），只檢查未來 artifact 的格式與綁定，**輸出永遠是
 `evidence_level: exploratory`、`strict: false`、`llm_output_provenance_verified: false`**，尚未接到 `audit_proof`。
@@ -78,6 +78,28 @@ AWS key、private key 樣式。命中即拒絕並註明「不要公開此 artifa
 接受重試後某 slot 無成功回應；驗證器不替使用者放寬。
 **仍不能證明**：budget 全過只代表 artifact 自述與固定預算一致；無法證明 runner 沒有在 artifact 外另發請求
 （需 runner 端計數器＋workflow 固定，待核准實作）。
+
+## GPT-011：runner 端 recorder（離線部分）與「不重試」
+**重試政策已定案（GPT-011）**：四次上限**包含失敗**，runner **不重試**。`run_experiment.run_arm` 每個 arm 只呼叫一次
+`urlopen`（測試 `test_gpt011_runner_itself_has_no_retry` 鎖定：429 時只呼叫 1 次、原始碼僅一處 `urlopen(`、無 retry/backoff）。
+上文 GPT-009 的「重試 fixture」保留，只用來證明驗證器**不會藏起失敗紀錄**；在四次上限下它必然 `budget_ok=false`。
+
+`praxis/raw_artifact_writer.RawArtifactRecorder`（stdlib、不自行連網，transport 由呼叫端傳入）：
+- `reserve()` 在任何網路 I/O **之前**取用名額；成功、HTTP 錯誤、逾時、例外都已用掉名額。第 5 次（或第 3 題、
+  不在固定清單的題目／arm、body model 不等於固定 model）直接 `RequestBudgetExceeded`，transport 不會被呼叫。
+- 只存 request **body**（JSON 物件）與 response **body** 原始位元組；帶 headers/authorization/api_key 等鍵或
+  秘密樣式的 body 在送出前即拒絕。`urlopen(qid, arm, real_urlopen)` 轉接器只讀 `Request.data`，不讀 header。
+- 失敗照實記錄（HTTPError 保留 status 與 body；其他例外 http_status=0），然後**原樣拋出**，不重試。
+- `write(dir)` 先跑 `validate_raw_artifact` + `audit_budget`（用本機 pre-upload 時窗與合成 attempt 物件，**只是閘門、
+  不是證據**），任一失敗就整包不寫、錯誤只列樣式名。
+- `from_github_env()` 綁定 `$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$GITHUB_SHA`。
+
+**刻意未做**：沒有改 `run_experiment.py`、沒有加 `actions/upload-artifact`。理由：沒有上傳步驟（需改 workflow，
+token 無 workflow scope，且需使用者核准），runner 內接線產生的檔案在 run 結束即消失，不構成可驗證證據，只會增加
+正式 runner 的變更面。整合以離線測試示範：`test_gpt011_runner_run_arm_through_recorder_without_runner_change`
+把未修改的 `run_arm` 的 `urlopen` 換成 recorder 轉接器，四次後第五次被拒、artifact 不含 key／Authorization。
+接線時需要的最小改動（待核准）：`main()` 建 recorder；每個 arm 以 `rec.urlopen(qid, arm, urlopen)` 呼叫；
+迴圈後 `rec.write("praxis_raw")`；workflow 加上傳步驟，artifact 名 `praxis-raw-<run_id>-<run_attempt>`。
 
 ## 仍然證明不了的
 - workflow 本身若被改寫可偽造 artifact；所以 runner/workflow 檔的 commit 也要在 plan 留言前固定，且 `head_sha`

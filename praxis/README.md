@@ -39,4 +39,9 @@ Exactly: id (YYYY-MM-DD plus descriptive slug), hypothesis, modules (1–4 metho
   `semantic` adjudication over both hash-checked snapshots; the audit reports `source_review_exclusion` (GPT-009).
   Run-bound raw prompt/response artifact: `praxis/RAW_ARTIFACT_DESIGN.md`; offline validator `praxis/raw_artifact.py`
   (`validate_raw_artifact`, always exploratory; runner change awaits approval).
+- Runner-side recorder (offline, not wired into the runner): `praxis/raw_artifact_writer.py` counts every request
+  before network I/O (failures included), refuses the 5th, never retries, stores bodies only, and runs the validator
+  + budget audit before writing (GPT-011). The runner itself makes one request per arm and does not retry.
+- Pre-registered short-horizon binary selection: `praxis/short_horizon_selection.py` (rules hash pinned before the
+  snapshot is fetched, mechanical filters, seeded sha256 order, reproducible freeze + validator; offline, fixtures only).
 - Tests: `praxis/freeze_acceptance.py`, loaded by `python -m unittest -v praxis.test_acceptance`.

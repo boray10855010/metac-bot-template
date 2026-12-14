@@ -1386,3 +1386,275 @@ class PowerAnalysis(unittest.TestCase):
         s = a["simulated"][0]
         self.assertGreaterEqual(s["power_lower_gt_0"], s["power_lower_gt_0_and_point"])
         self.assertLess(s["power_lower_gt_0_and_point"], 0.65)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# GPT-011: runner-side raw artifact recorder (offline part) and pre-registered short-horizon selection. Fake data only.
+from praxis import raw_artifact_writer as rw, short_horizon_selection as shs
+
+
+def _clock(start="2026-12-20T01:00:00"):
+    t = [datetime_fromiso(start)]
+
+    def tick():
+        t[0] = t[0] + _td(seconds=10)
+        return t[0].isoformat() + "Z"
+    return tick
+
+
+def datetime_fromiso(s):
+    from datetime import datetime
+    return datetime.fromisoformat(s)
+
+
+def _td(**kw):
+    from datetime import timedelta
+    return timedelta(**kw)
+
+
+def _ok_transport(calls):
+    def t(data):
+        calls.append(data)
+        return 200, json.dumps({"id": "gen-%d" % len(calls), "model": MODEL,
+                                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0},
+                                "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]}).encode()
+    return t
+
+
+def _recorder(**kw):
+    args = dict(run_id="7001", run_attempt=1, head_sha="e" * 40, model=MODEL, max_requests=4, max_questions=2,
+                question_ids=["q00", "q01"], arms=["baseline", "candidate"], max_tokens=12000, clock=_clock())
+    args.update(kw)
+    return rw.RawArtifactRecorder(**args)
+
+
+def _body(q, arm, **extra):
+    return dict({"model": MODEL, "max_tokens": 12000, "messages": [{"role": "user", "content": "fixture %s %s" % (q, arm)}]}, **extra)
+
+
+class _HTTPErr(Exception):
+    def __init__(self, code, body):
+        super().__init__("HTTP Error %d" % code)
+        self.code, self._b = code, body
+
+    def read(self):
+        return self._b
+
+
+class RawArtifactWriterGPT011(unittest.TestCase):
+    SLOTS = [("q00", "baseline"), ("q00", "candidate"), ("q01", "candidate"), ("q01", "baseline")]
+
+    def test_gpt011_four_requests_written_artifact_passes_validator(self):
+        rec, calls = _recorder(), []
+        for q, a in self.SLOTS:
+            rec.call(q, a, _body(q, a), _ok_transport(calls))
+        with tempfile.TemporaryDirectory() as d:
+            digest, rep = rec.write(d)
+            self.assertTrue(rep["ok"], (rep["errors"], rep["budget_errors"]))
+            self.assertEqual((rep["evidence_level"], rep["strict"], rep["llm_output_provenance_verified"]), ("exploratory", False, False))
+            m = json.loads((Path(d) / "raw_manifest.json").read_bytes())
+            files = {str(p.relative_to(d)): p.read_bytes() for p in Path(d, "raw").iterdir()}
+            self.assertEqual(hashlib.sha256((Path(d) / "raw_manifest.json").read_bytes()).hexdigest(), digest)
+        self.assertEqual((m["request_count"], m["success_count"], m["failure_count"]), (4, 4, 0))
+        # the separately-run validator accepts the written files with real-looking API evidence
+        exp = {"repo": ra.TRUSTED_REPO, "run_id": "7001", "run_attempt": 1, "head_sha": "e" * 40}
+        art = {"name": "praxis-raw-7001-1", "created_at": "2026-12-20T01:05:00Z", "workflow_run": {"id": 7001, "head_sha": "e" * 40}}
+        att = {"run_attempt": 1, "status": "completed", "conclusion": "success", "head_sha": "e" * 40,
+               "run_started_at": "2026-12-20T00:59:00Z", "updated_at": "2026-12-20T01:10:00Z"}
+        rep2 = ra.validate_raw_artifact(m, files, exp, art, att, budget=rec.budget)
+        self.assertTrue(rep2["ok"], (rep2["errors"], rep2["budget_errors"]))
+
+    def test_gpt011_fifth_request_refused_before_transport(self):
+        rec, calls = _recorder(), []
+        for q, a in self.SLOTS:
+            rec.call(q, a, _body(q, a), _ok_transport(calls))
+        with self.assertRaises(rw.RequestBudgetExceeded):
+            rec.call("q00", "baseline", _body("q00", "baseline"), _ok_transport(calls))
+        self.assertEqual(len(calls), 4)  # the fifth request never reached the transport
+        self.assertEqual(rec.manifest()["request_count"], 4)
+
+    def test_gpt011_failures_count_toward_cap_and_are_not_retried(self):
+        rec, calls = _recorder(), []
+
+        def flaky(data):
+            calls.append(data)
+            raise _HTTPErr(429, b'{"error":{"code":429,"message":"rate limited"}}')
+        with self.assertRaises(_HTTPErr):
+            rec.call("q00", "baseline", _body("q00", "baseline"), flaky)
+        self.assertEqual(len(calls), 1)  # exactly one attempt, no retry
+        def timeout(data):
+            calls.append(data)
+            raise TimeoutError("read timed out")
+        with self.assertRaises(TimeoutError):
+            rec.call("q00", "candidate", _body("q00", "candidate"), timeout)
+        rec.call("q01", "candidate", _body("q01", "candidate"), _ok_transport(calls))
+        rec.call("q01", "baseline", _body("q01", "baseline"), _ok_transport(calls))
+        with self.assertRaises(rw.RequestBudgetExceeded):  # 2 failures + 2 successes = 4: a "retry" of q00 is refused
+            rec.call("q00", "baseline", _body("q00", "baseline"), _ok_transport(calls))
+        m = rec.manifest()
+        self.assertEqual((m["request_count"], m["success_count"], m["failure_count"], len(calls)), (4, 2, 2, 4))
+        self.assertEqual([r["http_status"] for r in m["requests"]], [429, 0, 200, 200])
+        self.assertTrue(rec.preflight()["ok"])  # failures are kept, inside the cap
+
+    def test_gpt011_question_and_arm_caps_and_pinned_lists(self):
+        calls = []
+        rec = _recorder(question_ids=None)
+        rec.call("q00", "baseline", _body("q00", "baseline"), _ok_transport(calls))
+        rec.call("q01", "baseline", _body("q01", "baseline"), _ok_transport(calls))
+        with self.assertRaises(rw.RequestBudgetExceeded):
+            rec.call("q02", "baseline", _body("q02", "baseline"), _ok_transport(calls))  # third question
+        rec = _recorder()
+        for q, a in (("q09", "baseline"), ("q00", "other_arm")):
+            with self.subTest(q=q, a=a), self.assertRaises(rw.RequestBudgetExceeded):
+                rec.call(q, a, _body(q, a), _ok_transport(calls))
+        with self.assertRaises(rw.RequestBudgetExceeded):  # body model != pinned model: not sent, not counted
+            rec.call("q00", "baseline", _body("q00", "baseline", model="openai/gpt-4o"), _ok_transport(calls))
+        self.assertEqual((len(calls), rec.reserved), (2, 0))
+        with self.assertRaises(ValueError):
+            _recorder(max_requests=0)
+
+    def test_gpt011_no_headers_or_secrets_stored_and_unsafe_artifact_not_written(self):
+        rec, calls = _recorder(), []
+        for bad in (_body("q00", "baseline", headers={"Authorization": "x"}),
+                    _body("q00", "baseline", api_key="placeholder"),
+                    dict(_body("q00", "baseline"), messages=[{"role": "user", "content": "Bearer abcdefghijklmnop"}])):
+            with self.subTest(bad=list(bad)), self.assertRaises(rw.UnsafeArtifact):
+                rec.call("q00", "baseline", bad, _ok_transport(calls))
+        self.assertEqual((len(calls), rec.reserved), (0, 0))
+        # a provider response that echoes a key-like string makes the whole artifact unpublishable
+        rec.call("q00", "baseline", _body("q00", "baseline"),
+                 lambda data: (200, json.dumps({"id": "gen-x", "model": MODEL, "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                                                "note": "sk-or-v1-" + "a" * 32}).encode()))
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(rw.UnsafeArtifact) as cm:
+                rec.write(d)
+            self.assertEqual(list(Path(d).iterdir()), [])  # nothing written
+        self.assertNotIn("aaaaaaaa", str(cm.exception))  # pattern name only, never the matched text
+
+    def test_gpt011_runner_run_arm_through_recorder_without_runner_change(self):
+        """run_experiment.run_arm unchanged; urlopen swapped for the recorder adapter (offline fake transport)."""
+        stubs = {"forecasting_tools": types.SimpleNamespace(MetaculusClient=Mock()),
+                 "integrations.keenable_searcher": types.SimpleNamespace(KeenableSearcher=Mock()),
+                 "experiments.gerede_paired_test": types.SimpleNamespace(compact_snapshot=lambda x: x, BASE="b", PRACTICE_IDS=["1", "2"])}
+        with patch.dict(sys.modules, stubs):
+            from praxis import run_experiment as runner
+        rec, sent = _recorder(question_ids=None, max_tokens=None), []
+
+        class FakeResp(io.BytesIO):
+            status = 200
+
+        def fake_urlopen(request, timeout=None):
+            sent.append(request)
+            return FakeResp(json.dumps({"id": "gen-%d" % len(sent), "model": runner.MODEL,
+                                        "usage": {"prompt_tokens": 3, "completion_tokens": 2, "cost": 0},
+                                        "choices": [{"finish_reason": "stop", "message": {"content": '{"forecast":0.6,"rationale":"t","method_audit":{}}'}}]}).encode())
+        out = io.StringIO()
+        with patch.dict(runner.os.environ, {"OPENROUTER_API_KEY": "offline-placeholder-key"}, clear=True), redirect_stdout(out):
+            for q, a in self.SLOTS:
+                with patch.object(runner, "urlopen", rec.urlopen(q, a, fake_urlopen)):
+                    runner.run_arm({"type": "binary", "url": "offline/" + q}, "e", "p", a)
+            with patch.object(runner, "urlopen", rec.urlopen("q00", "baseline", fake_urlopen)):
+                with self.assertRaises(rw.RequestBudgetExceeded):
+                    runner.run_arm({"type": "binary", "url": "offline/q00"}, "e", "p", "baseline")
+        self.assertEqual(len(sent), 4)
+        blob = b"".join(rec.files.values()) + json.dumps(rec.manifest()).encode()
+        self.assertNotIn(b"offline-placeholder-key", blob)
+        self.assertNotIn(b"Authorization", blob)
+        self.assertTrue(rec.preflight()["ok"], rec.preflight()["budget_errors"])
+
+    def test_gpt011_runner_itself_has_no_retry(self):
+        """Doc/test alignment: the four-request cap includes failures; run_arm makes exactly one urlopen call."""
+        stubs = {"forecasting_tools": types.SimpleNamespace(MetaculusClient=Mock()),
+                 "integrations.keenable_searcher": types.SimpleNamespace(KeenableSearcher=Mock()),
+                 "experiments.gerede_paired_test": types.SimpleNamespace(compact_snapshot=lambda x: x, BASE="b", PRACTICE_IDS=["1", "2"])}
+        with patch.dict(sys.modules, stubs):
+            from praxis import run_experiment as runner
+        net = Mock(side_effect=_HTTPErr(429, b"{}"))
+        with patch.object(runner, "urlopen", net), patch.dict(runner.os.environ, {"OPENROUTER_API_KEY": "offline-placeholder"}, clear=True):
+            with self.assertRaises(_HTTPErr):
+                runner.run_arm({"type": "binary", "url": "offline"}, "e", "p", "baseline")
+        self.assertEqual(net.call_count, 1)
+        src = Path(runner.__file__).read_text()
+        self.assertEqual(src.count("urlopen("), 1)
+        self.assertNotRegex(src.lower(), r"\bretr(y|ies)\b|backoff")
+        self.assertNotRegex(Path(rw.__file__).read_text().split('"""', 2)[2].lower(), r"\bfor _ in range|backoff|sleep\(")
+
+
+def _post(i, days_close, days_resolve, typ="binary", status="open", cp=0.4, at="2026-12-20T00:00:00Z"):
+    from datetime import datetime, timedelta
+    base = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    iso = lambda d: (base + timedelta(days=d)).isoformat().replace("+00:00", "Z")
+    q = {"type": typ, "scheduled_close_time": iso(days_close), "scheduled_resolve_time": iso(days_resolve)}
+    if cp is not None:
+        q["aggregations"] = {"recency_weighted": {"latest": {"centers": [cp]}}}
+    return {"id": 90000 + i, "title": "fixture %d" % i, "status": status, "question": q}
+
+
+SEL_AT, PIN_AT, FETCH_AT = "2026-12-20T00:00:00Z", "2026-12-19T12:00:00Z", "2026-12-19T23:50:00Z"
+
+
+def _snapshot():
+    return [_post(1, 5, 6), _post(2, 10, 12), _post(3, 20, 25), _post(4, 3, 40),  # 4: resolves too late
+            _post(5, 5, 6, typ="numeric"), _post(6, 5, 6, status="closed"), _post(7, 5, 6, cp=0.99),
+            _post(8, 5, 6, cp=None), _post(9, 0.5, 6), _post(10, 400, 800), _post(2, 10, 12)]
+
+
+class ShortHorizonSelectionGPT011(unittest.TestCase):
+    def freeze(self, rules=None, snap=None):
+        return shs.select(snap or _snapshot(), rules or dict(shs.DEFAULT_RULES), SEL_AT, PIN_AT, FETCH_AT)
+
+    def test_gpt011_rules_filter_and_deterministic_order(self):
+        f = self.freeze()
+        reasons = {e["id"]: e["reason"] for e in f["excluded"]}
+        self.assertEqual(reasons["90004"], "resolve time outside window")
+        self.assertEqual(reasons["90005"], "not binary")
+        self.assertEqual(reasons["90006"], "not open")
+        self.assertEqual(reasons["90007"], "community prediction extreme")
+        self.assertEqual(reasons["90009"], "close time outside window")
+        self.assertEqual(reasons["90010"], "close time outside window")  # 2028-style long horizon excluded
+        self.assertIn("duplicate id in snapshot", reasons.values())
+        self.assertEqual(f["eligible_count"], 4)  # 1, 2, 3, 8 (missing CP kept and recorded as null)
+        self.assertEqual(len(f["selected"]), 2)
+        self.assertEqual(f, self.freeze())  # same rules + snapshot -> identical freeze
+        order = sorted(["90001", "90002", "90003", "90008"], key=lambda i: hashlib.sha256(("praxis-short-horizon-v1:" + i).encode()).hexdigest())
+        self.assertEqual([s["id"] for s in f["selected"]], order[:2])
+        strict = dict(shs.DEFAULT_RULES, missing_cp="exclude")
+        self.assertEqual({e["id"]: e["reason"] for e in self.freeze(strict)["excluded"]}["90008"], "community prediction missing")
+
+    def test_gpt011_valid_freeze_reproducible(self):
+        f = self.freeze()
+        rep = shs.validate_freeze(f, _snapshot(), shs.sha(shs.DEFAULT_RULES),
+                                  forecast_times={s["id"]: "2026-12-20T01:00:00Z" for s in f["selected"]})
+        self.assertTrue(rep["ok"], rep["errors"]); self.assertEqual(rep["evidence_level"], "exploratory")
+
+    def test_gpt011_post_hoc_picking_counterexamples(self):
+        f, snap, pin = self.freeze(), _snapshot(), shs.sha(shs.DEFAULT_RULES)
+        ids = {s["id"] for s in f["selected"]}
+        other = next(i for i in ("90001", "90002", "90003", "90008") if i not in ids)
+        swapped = dict(f, selected=f["selected"][:1] + [dict(f["selected"][1], id=other)])
+        swapped["freeze_sha256"] = shs.sha({k: v for k, v in swapped.items() if k != "freeze_sha256"})  # re-hashed honestly
+        seed_shop = self.freeze(dict(shs.DEFAULT_RULES, seed="another-seed"))
+        late_rules = dict(f, rules_pinned_at="2026-12-19T23:55:00Z")
+        late_rules["freeze_sha256"] = shs.sha({k: v for k, v in late_rules.items() if k != "freeze_sha256"})
+        cases = {"hand_swapped_question": (swapped, snap, pin, None),
+                 "edited_without_rehash": (dict(f, eligible_count=9), snap, pin, None),
+                 "seed_changed_after_pinning": (seed_shop, snap, pin, None),
+                 "rules_pinned_after_fetch": (late_rules, snap, pin, None),
+                 "different_snapshot": (f, snap[:-2], pin, None),
+                 "forecast_before_selection": (f, snap, pin, {f["selected"][0]["id"]: "2026-12-19T23:59:00Z"}),
+                 "forecast_on_unselected": (f, snap, pin, {other: "2026-12-21T00:00:00Z"})}
+        for name, (fr, sn, p, ft) in cases.items():
+            with self.subTest(name):
+                self.assertFalse(shs.validate_freeze(fr, sn, p, forecast_times=ft)["ok"])
+
+    def test_gpt011_rules_must_be_short_horizon_binary(self):
+        for bad in (dict(shs.DEFAULT_RULES, max_days=800), dict(shs.DEFAULT_RULES, question_type="numeric"),
+                    dict(shs.DEFAULT_RULES, seed=""), dict(shs.DEFAULT_RULES, extra=1), dict(shs.DEFAULT_RULES, cp_min=0.9, cp_max=0.1)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.freeze(bad)
+
+    def test_gpt011_selection_has_no_network(self):
+        with patch.object(socket, "create_connection", side_effect=AssertionError("network")), \
+                patch.object(urllib.request, "urlopen", side_effect=AssertionError("network")):
+            self.freeze()
+            shs.validate_freeze(self.freeze(), _snapshot(), shs.sha(shs.DEFAULT_RULES))
