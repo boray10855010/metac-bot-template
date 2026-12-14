@@ -1,0 +1,25 @@
+{
+  "calibrator": {
+    "a": 0.49384590161855924,
+    "b": 1.1353230787071502,
+    "clip": 0.01,
+    "source": "praxis/reports/first_scored_run.json at commit 9a06bd0d8d1e9e3ff4b4c19d65c1875bb66a2245 (PR #1)",
+    "version": "pr1-logistic-train-only@9a06bd0"
+  },
+  "candidates_seen": 264,
+  "cluster_rule_version": "event-cluster/v2",
+  "freeze_id": "freeze-batch-001",
+  "llm_k": 100,
+  "llm_ok": 0,
+  "llm_partial": 0,
+  "llm_selected": 100,
+  "llm_subsample_seed": "praxis-freeze-batch-001-llm",
+  "max_forecast_at": "2026-12-14T04:41:27.058Z",
+  "plan_commitment_sha256": "67fba9e1a3a9cd9fb8f60ae34e413b186e0d9972456a5d24a724b91fb70b6b7b",
+  "population_size": 264,
+  "record_count": 264,
+  "records_file": "freeze_records.jsonl",
+  "records_sha256": "b735855534faae0befb014041aeb615cdb8dd7d2762aead42ac09b9fcb935289",
+  "rejected": [],
+  "schema_version": "praxis-freeze/2"
+}

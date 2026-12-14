@@ -1,0 +1,10 @@
+{
+  "arms": {
+    "const_0_5": 0.5,
+    "pr1_train_base_rate": 0.413516609392898
+  },
+  "freeze_id": "freeze-batch-001",
+  "note": "constant forecasts, identical for every frozen record; pre-declared in RULES.json",
+  "records_sha256": "b735855534faae0befb014041aeb615cdb8dd7d2762aead42ac09b9fcb935289",
+  "schema": "praxis-fixed-baselines/1"
+}
