@@ -1,0 +1,81 @@
+{
+  "batch": "freeze-batch-001",
+  "purpose": "First prospective short-horizon batch: freeze non-LLM arms before resolution; LLM arms pending user approval.",
+  "pinned_note": "This file and praxis/manifold_freeze_batch.py are committed and pushed BEFORE the Manifold snapshot is fetched. rules_pinned_at = the push time recorded in the freeze file (GitHub PushEvent created_at is the server-side evidence).",
+  "selection_rules": {
+    "schema": "praxis-select/1",
+    "question_type": "binary",
+    "status": "open",
+    "min_days": 3,
+    "max_days": 21,
+    "cp_min": 0.03,
+    "cp_max": 0.97,
+    "missing_cp": "exclude",
+    "max_questions": 100000,
+    "seed": "praxis-freeze-batch-001",
+    "order": "sha256(seed:id)"
+  },
+  "source_query": {
+    "name": "manifold api/v0/search-markets (public, no key)",
+    "base": "https://api.manifold.markets/v0/search-markets",
+    "params": {
+      "term": "",
+      "filter": "open",
+      "contractType": "BINARY",
+      "sort": "close-date",
+      "limit": 1000
+    },
+    "paging": "offset = 0, 1000, 2000, ...; stop when a page has < 1000 rows, or every closeTime on the page is beyond selected_at + max_days, or after 20 pages (cap reported)",
+    "stored": "raw pages gzip (mtime=0) + sha256; normalized records = select() snapshot"
+  },
+  "adapter": {
+    "id": "'manifold:' + market.id",
+    "type": "'binary' if outcomeType == BINARY",
+    "status": "'open' if not isResolved and closeTime > page fetched_at else 'closed'",
+    "scheduled_close_time": "closeTime (UTC ISO ms)",
+    "scheduled_resolve_time": "closeTime (PROXY: Manifold has no scheduled resolve time; actual resolutionTime is checked at scoring)",
+    "cp": "market.probability at page fetch (also the market_raw arm)",
+    "pre_exclusions_in_order": [
+      "mechanism != cpmm-1",
+      "token != MANA (avoid CASH mirror duplicates)",
+      "uniqueBettorCount < 10"
+    ]
+  },
+  "post_selection": {
+    "description": "walk select() eligible list in rank_key order; skip a market if its creator already has max_per_creator kept; stop at max_final",
+    "max_per_creator": 5,
+    "max_final": 300
+  },
+  "freeze_config": {
+    "freeze_id": "freeze-batch-001",
+    "llm_subsample_seed": "praxis-freeze-batch-001-llm",
+    "llm_k": 100,
+    "calibrator": {
+      "version": "pr1-logistic-train-only@9a06bd0",
+      "a": 0.49384590161855924,
+      "b": 1.1353230787071502,
+      "source": "praxis/reports/first_scored_run.json at commit 9a06bd0d8d1e9e3ff4b4c19d65c1875bb66a2245 (PR #1)"
+    },
+    "prior_question_ids": []
+  },
+  "candidate_fields": {
+    "forecast_at": "page response time",
+    "evidence_max_at": "page response time",
+    "snapshot": "raw market object",
+    "platform": "manifold",
+    "group_id": null
+  },
+  "fixed_baselines": {
+    "const_0_5": 0.5,
+    "pr1_train_base_rate": 0.413516609392898
+  },
+  "scoring_plan": {
+    "outcomes": "Manifold /v0/market/{id}: resolution YES=1, NO=0; CANCEL / MKT / unresolved are excluded and reported (not imputed)",
+    "must": "resolutionTime > freeze commit time (committed_before_resolution); otherwise excluded",
+    "metric": "Brier per arm on the same resolved set; paired gain d = Brier(reference) - Brier(arm)",
+    "primary": "frozen_calibrator vs market_raw on all resolved; llm_candidate vs market_raw and vs llm_baseline only on LLM subsample if the LLM run happens",
+    "ci": "cluster bootstrap over event_group (event-cluster/v2), 2000 draws, seed 20261211, 95% percentile; creator-cluster as sensitivity",
+    "pass_rule": "cluster CI lower bound > 0 (0.01 effect size only for power planning)",
+    "evidence_level": "exploratory unless audit-proof strict conditions hold"
+  }
+}
