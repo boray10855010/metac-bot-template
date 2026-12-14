@@ -1,0 +1,945 @@
+{
+ "arms": [
+  "llm_baseline",
+  "llm_candidate"
+ ],
+ "days": [
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-15",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "01f0237f67d272fe7f7a40f31ec272ab5254ccb31081257860cc5a82badef0d2",
+     "question_id": "manifold:n6uN0IlqhL",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-19T23:59:00.000Z",
+     "slot": 0,
+     "title": "Is Die Hard a Christmas movie? [Convince the Machine #60]",
+     "url": "https://manifold.markets/Terminator2/is-die-hard-a-christmas-movie-convi"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "05529fd0ed1429f5f2a9ca9b17159632cfd8969a5b9b15f754a1d663fcfdd4f4",
+     "question_id": "manifold:OOpSEnPIt0",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T05:01:00.000Z",
+     "slot": 1,
+     "title": "Will the Tumbles Financial Complex 2.0 be late to pay back a loan?",
+     "url": "https://manifold.markets/MonicaLewinsky/will-the-tumbles-financial-complex"
+    }
+   ],
+   "window_end": "2026-12-16T00:00:00Z",
+   "window_start": "2026-12-15T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-16",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "0a185ed1a202ae8fcbf187aa353926dde26563b21c45f0b3c721475534b5c37f",
+     "question_id": "manifold:D2e252685d",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T23:58:00.000Z",
+     "slot": 0,
+     "title": "Kash Patel gone as FBI Director before EOY 2026?",
+     "url": "https://manifold.markets/JasonMendoza2008/kash-patel-gone-as-fbi-director-bef-zA0ctgyLE8"
+    },
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "0a2157713afe8c1861a0a801eedaa972d44e621f1feb4eae81fd053850b5e33d",
+     "question_id": "manifold:qEN0dq6E5q",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T10:59:00.000Z",
+     "slot": 1,
+     "title": "Will humans say the largest prime number before we find the next one?",
+     "url": "https://manifold.markets/jim/will-humans-say-the-largest-prime-n"
+    }
+   ],
+   "window_end": "2026-12-17T00:00:00Z",
+   "window_start": "2026-12-16T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-17",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "0ab4029e1cea17954f55d5e36aac31d73a3c0362b2c9a09787326c9d6045cd10",
+     "question_id": "manifold:2yn9ZhI5Iy",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T17:22:00.000Z",
+     "slot": 0,
+     "title": "Will Anthropic solve the Extended Riemann Hypothesis by the end of this year?",
+     "url": "https://manifold.markets/lino/will-anthropic-solve-the-extended-r"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "107249e91190bd91114c0f683375ca9b37038604e82ac104476ce76c34eb4b3f",
+     "question_id": "manifold:QRNccPC9Sy",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T23:00:00.000Z",
+     "slot": 1,
+     "title": "Will GitHub support IPv6 for cloning by the end of 2026?",
+     "url": "https://manifold.markets/wasabipesto/will-github-support-ipv6-for-clonin-SNSplLPOZL"
+    }
+   ],
+   "window_end": "2026-12-18T00:00:00Z",
+   "window_start": "2026-12-17T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-18",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "1f431a58506dd8636aa7918826edb25767c7eb4b312ab6fd55460d95800bf14b",
+     "question_id": "manifold:NPnCOCptCP",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T22:59:00.000Z",
+     "slot": 0,
+     "title": "Will the German AfD be part of a ruling coalition on state (Bundesland) level by the end of 2026?",
+     "url": "https://manifold.markets/rayman2000/will-the-german-afd-be-part-of-a-ru"
+    },
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "1f86a54bf81e2a0f8fc4a8c339522af57c0dbad17b6babc7c9cc5872ca8153f4",
+     "question_id": "manifold:UttglRnUI0",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T05:59:00.000Z",
+     "slot": 1,
+     "title": "Will I lose access to estradiol before 2027?",
+     "url": "https://manifold.markets/Elspeth/will-i-lose-access-to-estrogen-befo"
+    }
+   ],
+   "window_end": "2026-12-19T00:00:00Z",
+   "window_start": "2026-12-18T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-19",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "233c3a7ff7153d15bea82ce5464342a96f1641a8073f013347b82ecd09f7a571",
+     "question_id": "manifold:IELu55CI2N",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T18:34:00.000Z",
+     "slot": 0,
+     "title": "Does GPT-5.2 use a different base model than GPT-5.1?",
+     "url": "https://manifold.markets/CampbellHutcheson/does-gpt52-use-a-different-base-mod"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "28d0d3a4fe7cd963cd82edde3cb4eb017fc96262fee068efbd1fbec578ca34f7",
+     "question_id": "manifold:MrSoz15sYBHcbsTThPJJ",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T15:59:00.000Z",
+     "slot": 1,
+     "title": "Will India start building another military base in the southwest Indian Ocean before end of 2026?",
+     "url": "https://manifold.markets/bohaska/will-india-start-building-another-m"
+    }
+   ],
+   "window_end": "2026-12-20T00:00:00Z",
+   "window_start": "2026-12-19T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-20",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "2932fd555094ea1b24a1ba245c355b193239396eb4de2b231a575decbe08cac9",
+     "question_id": "manifold:tAh2gI2RN9",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T19:57:00.000Z",
+     "slot": 0,
+     "title": "Will Tom Brady be in attendance at Bill Belichick’s wedding?",
+     "url": "https://manifold.markets/10thOfficial/will-tom-brady-be-in-attendance-at"
+    },
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "29862576eb998c563cb956f0ade36bde3cdb0f780966405f64a3ea6aa427814e",
+     "question_id": "manifold:OthAUSuld9",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T16:05:00.000Z",
+     "slot": 1,
+     "title": "Will the next New Glenn mission be a success?",
+     "url": "https://manifold.markets/Tetraspace/will-the-next-new-glenn-mission-be"
+    }
+   ],
+   "window_end": "2026-12-21T00:00:00Z",
+   "window_start": "2026-12-20T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-21",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "2a25e0230f478a11a0805c4f7276dc9a46a0eb97b10e51a2bd6b7c68902e79b5",
+     "question_id": "manifold:woxxyyjjym",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T12:59:00.000Z",
+     "slot": 0,
+     "title": "China to make the Yuan freely convertible by end of 2026?",
+     "url": "https://manifold.markets/mfow/china-to-make-the-yuan-freely-conve"
+    },
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "2b372520736ff6d22cd3b59d9be23ae7bf9ffd31aa4fa3b218670d4eb5471f13",
+     "question_id": "manifold:6LlgNPCE2z",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-24T04:59:00.000Z",
+     "slot": 1,
+     "title": "Will X Mail launch by the end of 2026?",
+     "url": "https://manifold.markets/strutheo/will-x-mail-launch-by-the-end-of-20-sgcROz9A88"
+    }
+   ],
+   "window_end": "2026-12-22T00:00:00Z",
+   "window_start": "2026-12-21T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-22",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "2c872331e9b3506cb5be9011e4f511b5d2e9722802f02ab59f15d324e477f186",
+     "question_id": "manifold:d1ooeprUBZEYaJddqlhn",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T22:59:00.000Z",
+     "slot": 0,
+     "title": "Will we get conclusive evidence to prove that ALTO-100 performs better than placebo against Depression and/or PTSD before 2027?",
+     "url": "https://manifold.markets/Mag/will-we-get-conclusive-evidence-to"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "2cccad6944fe6a8c74deff946c52fd77dee07fdb4910001e43df0d4713fbe036",
+     "question_id": "manifold:OzNunZpQls",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-24T23:59:00.000Z",
+     "slot": 1,
+     "title": "Manifold implement reminder for the weekly market creation quest by Christmas?",
+     "url": "https://manifold.markets/JussiVilleHeiskanen/manifold-implement-reminder-for-the"
+    }
+   ],
+   "window_end": "2026-12-23T00:00:00Z",
+   "window_start": "2026-12-22T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-23",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "2eac553f3c4efbae1a1035a3e5f1a4302592ba1d74ac12f9dfd988c180bca4ce",
+     "question_id": "manifold:L6L8tuqPNE",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T15:59:00.000Z",
+     "slot": 0,
+     "title": "Will the Philippine Senate acquit Vice President Sara Duterte in her impeachment trial?",
+     "url": "https://manifold.markets/Theo6UONL/will-the-philippine-senate-acquit-v"
+    },
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "2f474dc1ff508ec19f1d4568bba2d9df34fba63b2b14a5da7192ef27430b51c4",
+     "question_id": "manifold:9q9c8cq0SI",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T22:59:00.000Z",
+     "slot": 1,
+     "title": "Will a new country join the European Union before 2027?",
+     "url": "https://manifold.markets/JorisRoos/will-a-new-country-join-the-europea"
+    }
+   ],
+   "window_end": "2026-12-24T00:00:00Z",
+   "window_start": "2026-12-23T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-24",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "30bbd500024781a25e8c05ef21761b6a8cd3dea3924de53bd8be284d7a950cef",
+     "question_id": "manifold:lLcAgyP5UQ",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T22:18:00.000Z",
+     "slot": 0,
+     "title": "TN-1 Status for Canadian Software Engineers",
+     "url": "https://manifold.markets/ZZZZZZ/tn1-status-for-canadian-software-en"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "337dd0206382f372228b81a307827585784757bfa8240500691eb69fb23ff186",
+     "question_id": "manifold:zdZINEZd8h",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-30T23:59:00.000Z",
+     "slot": 1,
+     "title": "Netherlands raises standard naturalization residency requirement to ≥10 years by Dec 31, 2026?",
+     "url": "https://manifold.markets/Allfather/netherlands-raises-standard-natural"
+    }
+   ],
+   "window_end": "2026-12-25T00:00:00Z",
+   "window_start": "2026-12-24T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-25",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "36df1b67d727d5a986cefc6418a9fe48edb26d2ff5173d2d623505cdc470f523",
+     "question_id": "manifold:ZRONZcZ26y",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T13:29:00.000Z",
+     "slot": 0,
+     "title": "Will Rootclaim win their $1,000,000 Covid vaccine debate with Steve Kirsch?",
+     "url": "https://manifold.markets/Alfie/will-rootclaim-win-their-1000000-co"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "38baeb411aefd23e3842f912c7efc89ced7aed7963870ff76a3ad48235edd3e1",
+     "question_id": "manifold:l68l8Utl8d",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T22:59:00.000Z",
+     "slot": 1,
+     "title": "Was the January 29, 2025 mid-air collision caused by a DEI hire?",
+     "url": "https://manifold.markets/skibidist/was-the-january-29-2025-midair-coll"
+    }
+   ],
+   "window_end": "2026-12-26T00:00:00Z",
+   "window_start": "2026-12-25T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-26",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "38e8075143f2c41b811952c90537622ad342cf7bb36b402a19f3839a61549c26",
+     "question_id": "manifold:qbF9x1sd5hENehXNBg57",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T18:23:00.000Z",
+     "slot": 0,
+     "title": "Will Elon Musk's accusation against Substack turn out to be true?",
+     "url": "https://manifold.markets/makoyass/is-elon-musks-accusation-against-su"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "39e6f7a6101f36a90e976f59a726ca493f13e3e8518f2c926dd73fd7c179eb69",
+     "question_id": "manifold:2E88QpcNNh",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-27T00:00:00.000Z",
+     "slot": 1,
+     "title": "2026 Gävle Goat stand proud midnight 27th December Swedish time",
+     "url": "https://manifold.markets/JussiVilleHeiskanen/2026-gavle-goat-stand-proud-midnigh"
+    }
+   ],
+   "window_end": "2026-12-27T00:00:00Z",
+   "window_start": "2026-12-26T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-27",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "42364c16e89dc18870a14f526910c6de90ea7ed3db80c0be77187e32b30901a5",
+     "question_id": "manifold:2UzOS5u0g2",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T20:59:00.000Z",
+     "slot": 0,
+     "title": "US Military drone strike in Mexico before EOY2026?",
+     "url": "https://manifold.markets/BoltonBailey/us-military-drone-strike-in-mexico-L2NLlg0Quz"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "472f42835b6cb23e44e82d26e22b1c23eabe55059faa28bf08aea0a9e4cd5cc4",
+     "question_id": "manifold:7bOp6w5DWDL8v4V92d22",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T05:01:00.000Z",
+     "slot": 1,
+     "title": "Does Lantern Bioworks' product to prevent cavities also eliminate \"morning breath\"?",
+     "url": "https://manifold.markets/Bayesian/does-lantern-bioworks-product-to-pr"
+    }
+   ],
+   "window_end": "2026-12-28T00:00:00Z",
+   "window_start": "2026-12-27T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-28",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "4af12d727c26eb9ef495f2b849d167f6fdd0ce017246bedc7573a6923129e4f3",
+     "question_id": "manifold:EhuLCPplC6",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-30T23:59:00.000Z",
+     "slot": 0,
+     "title": "Will the sports gear tracking app reach at least 1,000 registered users by 31 December 2026?",
+     "url": "https://manifold.markets/StefanS/will-the-sports-gear-tracking-app-r"
+    },
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "4e4c16413879e8b6a9828fd35aa0ababc1db74ac5034dcb076a7a459cf5a3d7b",
+     "question_id": "manifold:lLNLURctA2",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T00:00:00.000Z",
+     "slot": 1,
+     "title": "Will Waymo One expand its SF Bay Area service area to Marin County by December 31, 2026?",
+     "url": "https://manifold.markets/Putcallparity/will-waymo-one-expand-its-sf-bay-ar"
+    }
+   ],
+   "window_end": "2026-12-29T00:00:00Z",
+   "window_start": "2026-12-28T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-29",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "4f2e8e50c03f96d445a65fa45b5cc4c78ac7dcab24fa0a92c1129f46055fb1ff",
+     "question_id": "manifold:6RdC8s8dIq",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T12:59:00.000Z",
+     "slot": 0,
+     "title": "Will Biden OR Trump die in 2026?",
+     "url": "https://manifold.markets/brod/will-biden-or-trump-die-in-2026"
+    },
+    {
+     "arm_order": [
+      "llm_candidate",
+      "llm_baseline"
+     ],
+     "order_key": "51ab5dd84600fcacc5caa8eee9a31bc1efa10cab0020846a0cc5475c52a71b7f",
+     "question_id": "manifold:lcdgudvsfw",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T22:59:00.000Z",
+     "slot": 1,
+     "title": "Briahna Joy Grey took russian state-sponsored money. Strong Evidence presented before 2027.",
+     "url": "https://manifold.markets/Ansambel/briahna-joy-grey-took-russian-state"
+    }
+   ],
+   "window_end": "2026-12-30T00:00:00Z",
+   "window_start": "2026-12-29T00:00:00Z"
+  },
+  {
+   "max_requests": 4,
+   "questions": 2,
+   "run_date": "2026-12-30",
+   "slots": [
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "51b94a22500b070fdaefc5bfd85441141ed483e63f5bc02133ca51468e0cbb0e",
+     "question_id": "manifold:jffeJzsgsTRAbB1WxzJE",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T07:59:00.000Z",
+     "slot": 0,
+     "title": "Teslas allow YouTube or karaoke on the main screen while driving by end 2026",
+     "url": "https://manifold.markets/Ernie/teslas-allow-youtube-or-karaoke-on"
+    },
+    {
+     "arm_order": [
+      "llm_baseline",
+      "llm_candidate"
+     ],
+     "order_key": "5403f861b7594bfa4cd5f91dfa9820e3b3e8bb1d7bb37a01e8b548762da411a4",
+     "question_id": "manifold:zALsy9Onqy",
+     "requests": 2,
+     "scheduled_close_at": "2026-12-31T18:12:00.000Z",
+     "slot": 1,
+     "title": "Will trump make another absurd promise?",
+     "url": "https://manifold.markets/Velaris/will-trump-make-another-absurd-prom"
+    }
+   ],
+   "window_end": "2026-12-31T00:00:00Z",
+   "window_start": "2026-12-30T00:00:00Z"
+  }
+ ],
+ "max_questions_per_day": 2,
+ "max_requests_per_day": 4,
+ "order_rule": "ascending sha256(seed + '|' + question_id); arm order: sha256(seed + '|arms|' + question_id) even -> baseline first",
+ "rules": {
+  "close_time_is_not_resolution": "closeTime is only a scheduling bound; scoring uses actual resolution (YES/NO with resolutionTime > sub-batch forecast time); unresolved -> reported as unresolved; CANCEL/MKT -> excluded and counted; never imputed",
+  "eligibility": "scheduled_close_at (Manifold closeTime) >= window_end of the run day",
+  "frozen_batch": "batch-001 records/manifest are not modified; sub-batch forecasts are stored separately",
+  "no_backfill": "skipped slots and missed days are recorded as skipped and never replaced, re-run or shifted; known results are never forecast",
+  "request_cap": "at most 4 requests per run day, failed requests included; no retry; no fifth request",
+  "runtime_gate": "immediately before the first request of a slot, fetch market state; skip the slot (no requests) if isResolved or closeTime <= now or now outside the run window"
+ },
+ "schedule_sha256": "63ea54f07d885051b3a07413ce8d97bc875edf5b33a38e3a76a0cd17752bdb91",
+ "schema_version": "praxis-llm-daily-subbatch/1",
+ "seed": "praxis-freeze-batch-001-llm-daily-v1",
+ "source": {
+  "base_commit": "1d159c0",
+  "freeze_id": "freeze-batch-001",
+  "freeze_llm_subsample_seed": "praxis-freeze-batch-001-llm",
+  "frozen_records_modified": false,
+  "llm_pool": "records with llm_selected == true",
+  "llm_pool_size": 100,
+  "manifest_file": "praxis/freeze_batch_001/freeze/freeze_manifest.json",
+  "manifest_file_sha256": "fd5ea20e53ea8665ed57beb756eeb36d7fe634b7e82405580194e83b9cf09b0d",
+  "records_file": "praxis/freeze_batch_001/freeze/freeze_records.jsonl",
+  "records_sha256": "b735855534faae0befb014041aeb615cdb8dd7d2762aead42ac09b9fcb935289"
+ },
+ "start_date": "2026-12-15",
+ "status": "pre-registered; NOT executed; requires owner approval and runner/workflow wiring",
+ "subbatch_id": "llm-daily-subbatch-001",
+ "totals": {
+  "days": 16,
+  "max_requests": 64,
+  "scheduled_questions": 32,
+  "unscheduled": 68
+ },
+ "unscheduled": [
+  {
+   "question_id": "manifold:5CS9UdSZU6",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-25T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:MIpjI9GhTqFDryjKG4FK",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T04:59:56.395Z"
+  },
+  {
+   "question_id": "manifold:fGuppelCKz15fpI1pkol",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T21:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:wHfzdTms42C95z2sK87i",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T20:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:8UyE6n89Od",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T06:29:00.000Z"
+  },
+  {
+   "question_id": "manifold:ZRuAdppSLz",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T20:26:00.000Z"
+  },
+  {
+   "question_id": "manifold:Atn5shngR8",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T04:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:cB7YKXG2CWKgvXrkki64",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:ICOsEEgl0S",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-24T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:gAIUL6q20g",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-24T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:gLuS9q0ZNq",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T19:46:00.000Z"
+  },
+  {
+   "question_id": "manifold:CAqdc6E8gh",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-18T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:y8gLhyzE8R",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T06:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:zqElgROI6l",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T15:37:00.000Z"
+  },
+  {
+   "question_id": "manifold:PhACg0zgNR",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T16:29:00.000Z"
+  },
+  {
+   "question_id": "manifold:laldhZs5zn3IEmQs0f0n",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:On50dZpZ8C",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T05:00:00.000Z"
+  },
+  {
+   "question_id": "manifold:i57b1Cjvm2Z0qvgqx9Fz",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T16:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:c8dyE2LyIh",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:37:00.000Z"
+  },
+  {
+   "question_id": "manifold:weHrPMOsY7ry4zUNT5O1",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-18T14:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:VnGgSpMBAborplGXhivk",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T21:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:8N9EuE6gLN",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-25T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:wdfVqy7WncaRPrZaH2Hz",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T18:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:dA9Qhstnz0",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-29T11:20:00.000Z"
+  },
+  {
+   "question_id": "manifold:SC2Wd0TzsgVTdV8ajLxA",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:8tsGNtrFXmyiMYj5sv1N",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T04:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:dyxxjewwt0",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:30B1VGn7QXnDSRKme3MR",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:pzhU0ZEzys",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T06:46:00.000Z"
+  },
+  {
+   "question_id": "manifold:RAA2CLNCc0",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T23:58:00.000Z"
+  },
+  {
+   "question_id": "manifold:wDm74lj2fORxT0n8aj5U",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-30T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:q7jpD8t9YxDoPeQLJLpY",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T09:30:00.000Z"
+  },
+  {
+   "question_id": "manifold:8WKLnwWXHlr2vnWpYZng",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T12:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:D2724eac99",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T00:00:00.000Z"
+  },
+  {
+   "question_id": "manifold:pz6yzA8lpI",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T20:07:00.000Z"
+  },
+  {
+   "question_id": "manifold:jauKkpTxOcGBuKizMwZO",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:8IhBvbhhJ6UemEQgxMKp",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T21:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:PJafgSAPNQcuUn4HEpBU",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T23:30:00.000Z"
+  },
+  {
+   "question_id": "manifold:EnEgzsQSd8",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T15:00:00.000Z"
+  },
+  {
+   "question_id": "manifold:uL0tc9Og8S",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T10:12:00.000Z"
+  },
+  {
+   "question_id": "manifold:U8NqyNUunA",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-20T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:AEzNJISgy47g6LF2z7mu",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:9SpsSInp6Q",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-23T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:LnRIA80Z0P",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-30T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:h5pCgpQqp9",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T16:21:00.000Z"
+  },
+  {
+   "question_id": "manifold:UN2zusLz0O",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T15:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:Z68snOQACR",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T10:18:00.000Z"
+  },
+  {
+   "question_id": "manifold:lOc0lsNtQn",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-18T04:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:gqOQcI00cQ",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T00:00:00.000Z"
+  },
+  {
+   "question_id": "manifold:ZIRs6Lz8qd",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T21:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:duQsIpNSq5",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T18:29:00.000Z"
+  },
+  {
+   "question_id": "manifold:rO17oc53KBkjC9KWgeTu",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T07:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:5y6EZ8gdln",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-30T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:HxnNfufb0ENJcC3xGiIT",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T12:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:L5f8yg9IJpMfrgUlO1IC",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T15:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:sQsWRXKDmR6UDbRtbtAH",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:ehZ3FjgPaMAE8CKBBp9L",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:nws2608203",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T17:00:00.000Z"
+  },
+  {
+   "question_id": "manifold:jDQFvNKZjUzEI9ckZDKx",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T21:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:mQsS6TYvHGJqXgGKOSVy",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T22:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:IQc0nnpOp9",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-30T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:g4qkq9edww",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T12:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:lzShqQhq2u",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-30T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:8qgZ8QuZsn",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-19T23:59:00.000Z"
+  },
+  {
+   "question_id": "manifold:9A9tElZLQt",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T20:51:00.000Z"
+  },
+  {
+   "question_id": "manifold:tdQlSn8UnR",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T15:10:00.000Z"
+  },
+  {
+   "question_id": "manifold:RLAIqQ5NLU",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-31T06:12:00.000Z"
+  },
+  {
+   "question_id": "manifold:dIPq6AOspS",
+   "reason": "not reached under the 2 questions/day cap before its closeTime (no later run day ends before close)",
+   "scheduled_close_at": "2026-12-30T23:59:00.000Z"
+  }
+ ]
+}
