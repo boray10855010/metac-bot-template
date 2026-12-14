@@ -1,0 +1,21 @@
+{
+ "schema": "praxis-freeze-llm-executed/1",
+ "note": "Ledger of freeze-batch LLM plan commitments that were already executed. praxis/run_freeze_llm.py main_from_plan refuses to dispatch any request for a listed plan_commitment_sha256 (or one with archived attempted rows under <batch>/llm_run_*/results.jsonl) unless plan.json carries allow_rerun_plan_sha256 equal to that hash. Append-only. Added GROK-019 in reply to GPT-014.",
+ "runs": [
+  {
+   "batch": "praxis/freeze_batch_001",
+   "plan_commitment_sha256": "67fba9e1a3a9cd9fb8f60ae34e413b186e0d9972456a5d24a724b91fb70b6b7b",
+   "run_config": "praxis/freeze_batch_001/llm_run_free.json",
+   "model": "nvidia/nemotron-3.5-lightning:free",
+   "run_id": "49295896815",
+   "run_url": "https://github.com/boray10855010/metac-bot-template/actions/runs/49295896815",
+   "job_id": "151675082298",
+   "trigger_commit": "40ed619b828b8de5dc91f0cf7005534b9693bf87",
+   "requests": 200,
+   "valid_forecasts": {"llm_baseline": 99, "llm_candidate": 100},
+   "cost_usd_reported": 0,
+   "results_archive": "praxis/freeze_batch_001/llm_run_001/results.jsonl",
+   "results_archive_commit": "6b4c04f1820885d9f2d4227729a325f38e7d159f"
+  }
+ ]
+}
