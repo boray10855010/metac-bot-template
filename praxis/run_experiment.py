@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 from forecasting_tools import MetaculusClient
 from integrations.keenable_searcher import KeenableSearcher
 from experiments.gerede_paired_test import compact_snapshot, BASE, PRACTICE_IDS
+from praxis.model_guard import PaidModelBlocked, assert_model_allowed, transport_guard
 
 ROOT = Path(__file__).resolve().parent
 MODEL = "nvidia/nemotron-3.5-lightning:free"
@@ -62,6 +63,7 @@ def unique_object(pairs):
     return result
 
 def run_arm(question, evidence, prompt, arm):
+    assert_model_allowed(MODEL)  # fail closed before any network I/O
     payload = {"model": MODEL, "temperature": 0, "max_tokens": MAX_TOKENS,
                "messages": [{"role": "system", "content": prompt},
                             {"role": "user", "content": json.dumps({"question": question, "search_snapshot": evidence}, ensure_ascii=False, default=str)}]}
@@ -93,6 +95,10 @@ def run_arm(question, evidence, prompt, arm):
         raise ValueError("Candidate missing method audit; valid forecast retained")
 
 def main():
+    with transport_guard():
+        _main()
+
+def _main():
     plan, methods = load_plan()
     emit("plan", plan=plan, model=MODEL, max_requests=4, publish=False)
     available = MetaculusClient().get_all_open_questions_from_tournament("bot-testing-area")
@@ -116,7 +122,7 @@ def main():
             except Exception as exc:
                 failures += 1
                 emit("failure", arm=arm, url=question["url"], error_type=type(exc).__name__, error=str(exc)[:200])
-                if isinstance(exc, ExperimentSafetyError):
+                if isinstance(exc, (ExperimentSafetyError, PaidModelBlocked)):
                     raise SystemExit("Stopping experiment on safety violation")
     emit("summary", questions=len(QIDS), failures=failures, submissions=0, accuracy_status="unresolved; no promotion")
     if failures:
