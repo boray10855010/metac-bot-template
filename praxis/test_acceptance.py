@@ -21,6 +21,19 @@ with patch.dict(sys.modules, {
 from praxis import benchmark
 
 class Acceptance(unittest.TestCase):
+    def setUp(self):
+        # Use a fixed practice-plan fixture so tests do not depend on the live praxis/plan.json,
+        # which is overwritten by other plan modes (e.g. freeze-batch-llm).
+        import shutil, tempfile
+        from pathlib import Path
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        here = Path(__file__).resolve().parent
+        shutil.copy(here / "methods.json", Path(tmp.name) / "methods.json")
+        shutil.copy(here / "test_fixtures" / "practice_plan.json", Path(tmp.name) / "plan.json")
+        p = patch.object(runner, "ROOT", Path(tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
     def response(self, content=None, cost=0, model=None, finish="stop"):
         return {"model":model or runner.MODEL,"usage":{"cost":cost},"choices":[{"finish_reason":finish,"message":{"content":content if content is not None else '{"forecast":0.7,"rationale":"test","method_audit":{"evidence_limitations":"sparse","counterargument":"base rate","unit_direction_check":"probability of YES","change_reason":"none"}}'}}]}
     def arm(self, response):
