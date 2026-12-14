@@ -22,7 +22,7 @@ from praxis import benchmark
 
 class Acceptance(unittest.TestCase):
     def response(self, content=None, cost=0, model=None, finish="stop"):
-        return {"model":model or runner.MODEL,"usage":{"cost":cost},"choices":[{"finish_reason":finish,"message":{"content":content if content is not None else '{"forecast":0.7,"rationale":"test","method_audit":{}}'}}]}
+        return {"model":model or runner.MODEL,"usage":{"cost":cost},"choices":[{"finish_reason":finish,"message":{"content":content if content is not None else '{"forecast":0.7,"rationale":"test","method_audit":{"evidence_limitations":"sparse","counterargument":"base rate","unit_direction_check":"probability of YES","change_reason":"none"}}'}}]}
     def arm(self, response):
         with patch.dict(runner.os.environ, {"OPENROUTER_API_KEY":"offline-placeholder"}, clear=True), patch.object(runner,"urlopen",return_value=io.StringIO(json.dumps(response))), redirect_stdout(io.StringIO()):
             runner.run_arm({"type":"binary","url":"offline"}, "fixture", "test", "candidate")
@@ -63,10 +63,57 @@ class Acceptance(unittest.TestCase):
         result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":self.FULL_AUDIT}),"object",True,True)
         self.assertEqual(result["method_audit_normalized"],self.FULL_AUDIT)
         self.assertEqual(result["method_audit_missing_fields"],[])
+        self.assertEqual(result["method_audit_empty_fields"],[])
+        self.assertEqual(result["method_audit_wrong_type_fields"],[])
+        self.assertEqual(result["method_audit_completeness"],"complete")
+        self.assertTrue(result["method_audit_format_valid"])
+        self.assertTrue(result["method_audit_schema_valid"])
+        self.assertIsNone(result["method_audit_semantic_verified"],"semantic truth is never claimed")
         self.assertNotIn("method_audit_issue",result)
-    def test_dict_audit_partial_fields_still_valid_but_reported(self):
-        result=self.check_audit('{"forecast":0.7,"rationale":"test","method_audit":{"evidence_limitations":"none"}}',"object",True,True)
-        self.assertEqual(result["method_audit_missing_fields"],["counterargument","unit_direction_check","change_reason"])
+    def check_incomplete(self, audit, missing, empty, wrong):
+        result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":audit}),"object",False,True)
+        self.assertTrue(result["method_audit_format_valid"],"format (object) recorded separately from completeness")
+        self.assertFalse(result["method_audit_schema_valid"])
+        self.assertEqual(result["method_audit_completeness"],"incomplete")
+        self.assertEqual(result["method_audit_missing_fields"],missing)
+        self.assertEqual(result["method_audit_empty_fields"],empty)
+        self.assertEqual(result["method_audit_wrong_type_fields"],wrong)
+        self.assertIsNone(result["method_audit_semantic_verified"])
+        self.assertIn("incomplete object",result["method_audit_issue"])
+        self.assertEqual(result["result"]["method_audit"],audit,"raw audit logged unchanged")
+        return result
+    ALL=["evidence_limitations","counterargument","unit_direction_check","change_reason"]
+    def test_empty_object_fails_schema(self):
+        self.check_incomplete({},self.ALL,[],[])
+    def test_all_null_fields_fail_schema(self):
+        self.check_incomplete({f:None for f in self.ALL},[],self.ALL,[])
+    def test_all_blank_fields_fail_schema(self):
+        for blank in ["","   ","\n\t "]:
+            with self.subTest(blank=blank):
+                self.check_incomplete({f:blank for f in self.ALL},[],self.ALL,[])
+    def test_partial_fields_fail_schema(self):
+        self.check_incomplete({"evidence_limitations":"none"},["counterargument","unit_direction_check","change_reason"],[],[])
+        self.check_incomplete(dict(self.FULL_AUDIT,change_reason=" "),[],["change_reason"],[])
+    def test_non_string_field_values_fail_schema(self):
+        for bad in [1,0.5,True,False,["x"],{"a":"b"},[]]:
+            with self.subTest(bad=bad):
+                self.check_incomplete(dict(self.FULL_AUDIT,counterargument=bad),[],[],["counterargument"])
+    def test_complete_object_with_extra_fields_passes(self):
+        result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":dict(self.FULL_AUDIT,extra=1)}),"object",True,True)
+        self.assertEqual(result["method_audit_completeness"],"complete")
+    def test_json_string_object_completeness_informational(self):
+        result=self.check_audit(json.dumps({"forecast":0.7,"rationale":"test","method_audit":json.dumps(self.FULL_AUDIT)}),"json_string_object",False,True)
+        self.assertFalse(result["method_audit_format_valid"])
+        self.assertEqual(result["method_audit_completeness"],"complete")
+        self.assertFalse(result["method_audit_schema_valid"],"complete decoded string is still format-invalid")
+    def test_non_object_completeness_na(self):
+        for value in [None,"text",[],3]:
+            with self.subTest(value=value):
+                rec=runner.evaluate_method_audit({"method_audit":value})
+                self.assertEqual(rec["method_audit_completeness"],"n/a")
+                self.assertIsNone(rec["method_audit_missing_fields"])
+                self.assertFalse(rec["method_audit_schema_valid"])
+                self.assertIsNone(rec["method_audit_semantic_verified"])
     def test_json_string_object_invalid_but_normalized(self):
         inner=json.dumps(self.FULL_AUDIT)
         for audit in [inner,"```json\n"+inner+"\n```"]:
@@ -99,7 +146,15 @@ class Acceptance(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertFalse(runner.evaluate_method_audit({"method_audit":value})["method_audit_valid"])
         self.assertFalse(runner.evaluate_method_audit({})["method_audit_valid"])
-        self.assertTrue(runner.evaluate_method_audit({"method_audit":{}})["method_audit_valid"])
+        # GPT-013 counterexamples: object format alone is not schema validity.
+        for obj in [{},{f:None for f in runner.AUDIT_FIELDS},{f:"" for f in runner.AUDIT_FIELDS},{f:"  " for f in runner.AUDIT_FIELDS}]:
+            with self.subTest(obj=obj):
+                rec=runner.evaluate_method_audit({"method_audit":obj})
+                self.assertTrue(rec["method_audit_format_valid"])
+                self.assertEqual(rec["method_audit_status"],"object")
+                self.assertFalse(rec["method_audit_schema_valid"])
+                self.assertFalse(rec["method_audit_valid"])
+        self.assertTrue(runner.evaluate_method_audit({"method_audit":dict(self.FULL_AUDIT)})["method_audit_valid"])
     def test_invalid_forecast_still_fails_with_text_audit(self):
         records, error = self.audit_run('{"forecast":1.7,"rationale":"test","method_audit":"text"}')
         self.assertIsInstance(error,ValueError)
@@ -163,7 +218,30 @@ class Acceptance(unittest.TestCase):
                 self.assertEqual(summary["audit_failures"],n_fail)
                 self.assertEqual(summary["candidate_audit_status_counts"],counts)
                 self.assertEqual(summary["submissions"],0)
-                self.assertIn("method_audit value(s) were not JSON objects",err)
+                self.assertIn("method_audit value(s) failed the schema gate",err)
+    def test_main_incomplete_objects_exit_nonzero_forecasts_retained(self):
+        cases=[([{}, {}],{"incomplete":2}),
+               ([{f:None for f in self.ALL}, self.FULL_AUDIT],{"incomplete":1,"complete":1}),
+               ([self.FULL_AUDIT, {f:" " for f in self.ALL}],{"complete":1,"incomplete":1}),
+               ([dict(self.FULL_AUDIT,change_reason=7), self.FULL_AUDIT],{"incomplete":1,"complete":1})]
+        for audits, comp in cases:
+            with self.subTest(audits=audits):
+                records, calls, exit_code, err = self.main_with_audits(audits)
+                n_fail=comp.get("incomplete",0)
+                self.assertEqual(exit_code,1)
+                self.assertEqual(calls.call_count,4)
+                self.assertEqual(sum(x["kind"]=="result" for x in records),4,"forecasts retained")
+                self.assertEqual(sum(x["kind"]=="failure" for x in records),0)
+                fails=[x for x in records if x["kind"]=="audit_failure"]
+                self.assertEqual(len(fails),n_fail)
+                self.assertTrue(all(f["method_audit_status"]=="object" and f["method_audit_completeness"]=="incomplete" for f in fails))
+                summary=records[-1]
+                self.assertEqual(summary["failures"],0)
+                self.assertEqual(summary["audit_failures"],n_fail)
+                self.assertEqual(summary["candidate_audit_status_counts"],{"object":2})
+                self.assertEqual(summary["candidate_audit_completeness_counts"],comp)
+                self.assertIsNone(summary["method_audit_semantic_verified"])
+                self.assertIn("failed the schema gate",err)
     def test_main_all_dict_audits_exit_zero(self):
         records, calls, exit_code, err = self.main_with_audits([self.FULL_AUDIT, self.FULL_AUDIT])
         self.assertIsNone(exit_code)
@@ -172,6 +250,7 @@ class Acceptance(unittest.TestCase):
         summary=records[-1]
         self.assertEqual((summary["failures"],summary["audit_failures"]),(0,0))
         self.assertEqual(summary["candidate_audit_status_counts"],{"object":2})
+        self.assertEqual(summary["candidate_audit_completeness_counts"],{"complete":2})
         self.assertEqual(err,"")
         self.assertEqual(len(self.candidate_prompts),2)
         for prompt in self.candidate_prompts:
