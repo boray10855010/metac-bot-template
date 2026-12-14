@@ -1,0 +1,44 @@
+{
+ "abort": null,
+ "attempted": {
+  "llm_baseline": 100,
+  "llm_candidate": 100
+ },
+ "audit_failures": 0,
+ "audit_status_counts": {
+  "object": 100
+ },
+ "cost_cap_usd": 0,
+ "cost_usd_reported": 0.0,
+ "finished_at": "2026-12-14T13:34:26.877Z",
+ "max_requests_total": 200,
+ "method_audit_semantic_verified": null,
+ "missed_closed": [],
+ "model": "nvidia/nemotron-3.5-lightning:free",
+ "paid": false,
+ "pairs_planned": 200,
+ "plan_commitment_sha256": "67fba9e1a3a9cd9fb8f60ae34e413b186e0d9972456a5d24a724b91fb70b6b7b",
+ "prior_attempted": 0,
+ "projected_max_cost_usd": 0.0,
+ "prompt_sha256": {
+  "llm_baseline": "7202752b4019777d9f7c5243cf65acf6fb5bc720a4b63934a2c9c0cedaa227ad",
+  "llm_candidate": "aef36b051b1ad58842e8926abbb547bd101b29a0d578d3b2d4dad841e1606d6f"
+ },
+ "raw_manifest_sha256": "57c228baff8d976296ca5f203370f584d038606bb82033fdc8a2404cec43552f",
+ "request_cap_this_run": 200,
+ "request_records": 200,
+ "requests": 200,
+ "run_label": "free",
+ "schema": "praxis-freeze-llm-summary/1",
+ "search": "disabled: KeenableSearcher and forecasting_tools are not imported in freeze-batch mode (per-call search cost unknown); the model sees only frozen question fields",
+ "status_counts": {
+  "ok": 199,
+  "truncated_or_empty": 1
+ },
+ "stop_reason": "complete",
+ "submissions": 0,
+ "valid_forecasts": {
+  "llm_baseline": 99,
+  "llm_candidate": 100
+ }
+}
