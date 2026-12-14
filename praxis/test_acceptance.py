@@ -301,6 +301,8 @@ def load_tests(loader, tests, pattern):
     """Also run praxis/freeze_acceptance.py (prospective freeze, model guard, power) in offline CI."""
     from praxis import freeze_acceptance
     tests.addTests(loader.loadTestsFromModule(freeze_acceptance))
+    from praxis import test_freeze_llm
+    tests.addTests(loader.loadTestsFromModule(test_freeze_llm))
     return tests
 
 if __name__=="__main__":
