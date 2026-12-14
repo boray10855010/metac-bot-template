@@ -33,6 +33,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 FREE_MODEL_ALLOWLIST = frozenset({"nvidia/nemotron-3.5-lightning:free"})
+# Paid models are refused unless a caller passes paid_allowlist explicitly (default empty everywhere). Only the paid
+# variant of the same weights is listed, for freeze-batch-001 under the user's 2026-12-14 budget (<= US$3/month; see
+# praxis/run_freeze_llm.py cost cap and GROK-018). run_experiment.py never passes it.
+PAID_MODEL_ALLOWLIST = frozenset({"nvidia/nemotron-3.5-lightning"})
 MODEL_API_HOSTS = frozenset({"openrouter.ai"})
 MODEL_API_PATH = "/api/v1/chat/completions"  # the only model endpoint; method must be POST, scheme https
 FALLBACK_PAYLOAD_KEYS = frozenset({"models", "route"})  # OpenRouter model-fallback / routing controls
@@ -45,7 +49,9 @@ class PaidModelBlocked(RuntimeError):
     """Raised before network I/O when a request could reach a non-allowlisted model."""
 
 
-def assert_model_allowed(model, allowlist=FREE_MODEL_ALLOWLIST):
+def assert_model_allowed(model, allowlist=FREE_MODEL_ALLOWLIST, paid_allowlist=frozenset()):
+    if isinstance(model, str) and model in paid_allowlist and model in PAID_MODEL_ALLOWLIST:
+        return model
     if not isinstance(model, str) or model not in allowlist:
         raise PaidModelBlocked("Model not in FREE_MODEL_ALLOWLIST: %r" % (model,))
     if not model.endswith(":free"):
@@ -106,7 +112,8 @@ def _payload_model(body):
     return data.get("model") if isinstance(data, dict) else None
 
 
-def check_outbound(url, body, allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS, method=None):
+def check_outbound(url, body, allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS, method=None,
+                   paid_allowlist=frozenset()):
     """Decide one outbound HTTP request. Returns the host or raises PaidModelBlocked.
     Model API: https only, exact endpoint path, POST (method=None means unknown and is refused),
     a single allowlisted 'model' and no fallback/routing keys ('models', 'route')."""
@@ -124,7 +131,7 @@ def check_outbound(url, body, allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HO
             raise PaidModelBlocked("Model API payload is not a JSON object")
         if FALLBACK_PAYLOAD_KEYS & set(obj):
             raise PaidModelBlocked("Model fallback/routing keys refused: %s" % sorted(FALLBACK_PAYLOAD_KEYS & set(obj)))
-        assert_model_allowed(obj.get("model"), allowlist)
+        assert_model_allowed(obj.get("model"), allowlist, paid_allowlist)
         return host
     if host in data_hosts:
         return host
@@ -132,7 +139,7 @@ def check_outbound(url, body, allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HO
 
 
 @contextlib.contextmanager
-def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
+def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS, paid_allowlist=frozenset()):
     """Fail-closed guard for every outbound request made inside the block."""
     import urllib.request as ur
     patches = []
@@ -143,7 +150,7 @@ def transport_guard(allowlist=FREE_MODEL_ALLOWLIST, data_hosts=DATA_HOSTS):
         setattr(obj, name, wrapper(original))
 
     def approve(url, body, method=None):
-        host = check_outbound(url, body, allowlist, data_hosts, method)
+        host = check_outbound(url, body, allowlist, data_hosts, method, paid_allowlist)
         return _approved_model_host.set(host if host in MODEL_API_HOSTS else None)
 
     def wrap_urllib(original):

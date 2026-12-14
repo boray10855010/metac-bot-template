@@ -1,0 +1,65 @@
+# PROPOSED workflow (Grok cannot push .github/workflows: token lacks the 'workflow' scope).
+# Copy to .github/workflows/praxis_freeze_llm.yaml on a branch/PR. Nice-to-have: the batch already runs through the
+# existing praxis_core.yaml (plan.json "mode": "freeze-batch-llm"), but that job cannot upload the raw artifact and has
+# a 25-minute timeout. This file adds: manual dispatch with a typed plan-hash confirmation, upload-artifact of
+# praxis-raw-<run_id>-<run_attempt>, 120-minute timeout, concurrency 1, read-only token.
+name: Praxis freeze-batch LLM arm
+on:
+  workflow_dispatch:
+    inputs:
+      run_config:
+        description: "praxis/freeze_batch_001/llm_run_free.json or llm_run_paid.json"
+        required: true
+        default: praxis/freeze_batch_001/llm_run_free.json
+      confirm_plan_sha256:
+        description: "must equal plan_commitment_sha256 in llm_pending.json"
+        required: true
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+concurrency:
+  group: praxis-forecast
+  cancel-in-progress: false
+jobs:
+  llm-arm:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm_plan_sha256 }}
+          RUN_CONFIG: ${{ inputs.run_config }}
+        run: |
+          case "$RUN_CONFIG" in praxis/freeze_batch_001/llm_run_free.json|praxis/freeze_batch_001/llm_run_paid.json) ;; *) exit 1;; esac
+          test "$CONFIRM" = "$(python -c 'import json;print(json.load(open("praxis/freeze_batch_001/llm_pending.json"))["plan_commitment_sha256"])')"
+      - name: Offline tests
+        run: python -m unittest praxis.test_acceptance
+      - name: Run batch (stdlib only; no forecasting_tools, no search)
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          RUN_CONFIG: ${{ inputs.run_config }}
+          PYTHONPATH: .
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          from praxis.run_freeze_llm import main_from_plan
+          plan = {"id": "dispatch", "mode": "freeze-batch-llm", "batch": "praxis/freeze_batch_001",
+                  "run_config": os.environ["RUN_CONFIG"]}
+          sys.exit(main_from_plan(plan))
+          PY
+      - name: Upload raw artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: praxis-raw-${{ github.run_id }}-${{ github.run_attempt }}
+          path: praxis_freeze_llm_out/
+          if-no-files-found: warn
+          retention-days: 90
