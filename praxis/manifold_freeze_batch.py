@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 if __package__ in (None, ""):
@@ -44,13 +45,19 @@ def fetch(d, rules_pinned_at):
     q = rules["source_query"]
     started = now_iso()
     window_end = shs._ts(started) + timedelta(days=rules["selection_rules"]["max_days"])
-    pages, stop = [], "page_cap"
+    pages, stop, api_error = [], "page_cap", None
     for i in range(MAX_PAGES):
         params = dict(q["params"], offset=i * q["params"]["limit"])
         url = q["base"] + "?" + urlencode(params)
         req_at = now_iso()
-        with urlopen(Request(url, headers={"User-Agent": "praxis-freeze-batch-001"}), timeout=60) as r:
-            body = r.read()
+        try:
+            with urlopen(Request(url, headers={"User-Agent": "praxis-freeze-batch-001"}), timeout=60) as r:
+                body = r.read()
+        except HTTPError as e:  # amendment A1: API caps offset at 1000 (HTTP 400); stop and record
+            if i == 0 or e.code != 400:
+                raise
+            api_error = {"url": url, "code": e.code, "body": e.read().decode("utf-8", "replace")[:500], "at": now_iso()}
+            stop = "api_offset_cap_http_400"; break
         resp_at = now_iso()
         rows = json.loads(body)
         pages.append({"url": url, "requested_at": req_at, "fetched_at": resp_at, "count": len(rows),
@@ -64,16 +71,19 @@ def fetch(d, rules_pinned_at):
     (d / "snapshot_raw_pages.json.gz").write_bytes(gzip.compress(raw, mtime=0))
     meta = {"rules_pinned_at": rules_pinned_at, "fetch_started_at": started, "fetched_at": pages[-1]["fetched_at"],
             "pages": [{k: v for k, v in p.items() if k != "body"} for p in pages], "stop_reason": stop,
-            "raw_pages_sha256": hashlib.sha256(raw).hexdigest(), "model_requests": 0, "cost_usd": 0}
+            "raw_pages_sha256": hashlib.sha256(raw).hexdigest(), "model_requests": 0, "cost_usd": 0,
+            "api_error": api_error}
     (d / "fetch_meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({k: meta[k] for k in ("fetch_started_at", "fetched_at", "stop_reason")}, indent=1),
           "pages", len(pages), "markets", sum(p["count"] for p in pages))
 
 
-def adapt(pages, rules):
-    a = rules["adapter"]
+def adapt(pages, rules, truncated=False):
     kept, pre_excluded, raw_by_id, page_time = [], [], {}, {}
     min_b = 10
+    # amendment A1: when paging stopped at the API offset cap, coverage of closeTime >= the last page's max closeTime
+    # is incomplete (unknown tie order), so those markets are excluded mechanically.
+    boundary = max((m.get("closeTime") or 0) for m in json.loads(pages[-1]["body"])) if truncated else None
     for p in pages:
         for m in json.loads(p["body"]):
             mid = "manifold:" + m["id"]
@@ -81,6 +91,8 @@ def adapt(pages, rules):
                 why = "mechanism != cpmm-1"
             elif m.get("token", "MANA") != "MANA":
                 why = "token != MANA"
+            elif boundary is not None and (m.get("closeTime") or 0) >= boundary:
+                why = "closeTime >= API truncation boundary %s (A1)" % iso(boundary)
             elif (m.get("uniqueBettorCount") or 0) < min_b:
                 why = "uniqueBettorCount < 10"
             else:
@@ -104,7 +116,7 @@ def build(d):
     raw = gzip.decompress((d / "snapshot_raw_pages.json.gz").read_bytes())
     assert hashlib.sha256(raw).hexdigest() == meta["raw_pages_sha256"], "raw pages digest mismatch"
     pages = json.loads(raw)
-    snapshot, pre_excluded, raw_by_id, page_time = adapt(pages, rules)
+    snapshot, pre_excluded, raw_by_id, page_time = adapt(pages, rules, meta["stop_reason"] == "api_offset_cap_http_400")
     (d / "snapshot_normalized.json").write_text(json.dumps(snapshot, ensure_ascii=False, sort_keys=True, indent=0) + "\n", encoding="utf-8")
     sel = shs.select(snapshot, rules["selection_rules"], meta["fetched_at"], meta["rules_pinned_at"], meta["fetched_at"],
                      source="manifold api/v0/search-markets (saved, normalized by praxis.manifold_freeze_batch.adapt)")

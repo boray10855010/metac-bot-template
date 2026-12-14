@@ -1,0 +1,31 @@
+{
+  "api_error": {
+    "at": "2026-12-14T04:41:29.315Z",
+    "body": "{\"message\":\"offset must be <= 1000. Use sort=newest with the beforeTime parameter to page through contracts to see our entire market list.\"}",
+    "code": 400,
+    "url": "https://api.manifold.markets/v0/search-markets?term=&filter=open&contractType=BINARY&sort=close-date&limit=1000&offset=2000"
+  },
+  "cost_usd": 0,
+  "fetch_started_at": "2026-12-14T04:41:26.220Z",
+  "fetched_at": "2026-12-14T04:41:28.702Z",
+  "model_requests": 0,
+  "pages": [
+    {
+      "body_sha256": "20baddf18593c1054e80b665cebaab71755ca4326892ee0be85f4666b20f09b4",
+      "count": 1000,
+      "fetched_at": "2026-12-14T04:41:27.058Z",
+      "requested_at": "2026-12-14T04:41:26.220Z",
+      "url": "https://api.manifold.markets/v0/search-markets?term=&filter=open&contractType=BINARY&sort=close-date&limit=1000&offset=0"
+    },
+    {
+      "body_sha256": "03f2cc1bd2114156d58cef4f49a52569eb92d15f7c76f4d4dc4bd1bb367793cd",
+      "count": 1000,
+      "fetched_at": "2026-12-14T04:41:28.702Z",
+      "requested_at": "2026-12-14T04:41:27.571Z",
+      "url": "https://api.manifold.markets/v0/search-markets?term=&filter=open&contractType=BINARY&sort=close-date&limit=1000&offset=1000"
+    }
+  ],
+  "raw_pages_sha256": "7b3bb9718e76255cab55623a09f2dc57c4e81993b86de2f65d9e87564e08f90f",
+  "rules_pinned_at": "2026-12-14T04:40:12.000Z",
+  "stop_reason": "api_offset_cap_http_400"
+}

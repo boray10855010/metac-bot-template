@@ -77,5 +77,17 @@
     "ci": "cluster bootstrap over event_group (event-cluster/v2), 2000 draws, seed 20261211, 95% percentile; creator-cluster as sensitivity",
     "pass_rule": "cluster CI lower bound > 0 (0.01 effect size only for power planning)",
     "evidence_level": "exploratory unless audit-proof strict conditions hold"
-  }
+  },
+  "amendments": [
+    {
+      "id": "A1",
+      "at": "2026-12-14T04:40:12Z..04:41:26Z UTC (after rules pin commit 448e148 push, before the saved snapshot fetch started 04:41:26.220Z). The failed first attempt (~04:40:3xZ) had downloaded pages at offsets 0 and 1000 before the HTTP 400; nothing from it was saved or inspected beyond the traceback.",
+      "trigger": "first fetch attempt failed: Manifold search-markets returns HTTP 400 'offset must be <= 1000' at offset 2000 (max 2000 rows per query). A limit=1 probe at offsets 0/999/1000/2000+ (close dates only) was made to diagnose.",
+      "change": [
+        "paging stops on HTTP 400 at offset > 0 and records the error (stop_reason api_offset_cap_http_400)",
+        "markets with closeTime >= the max closeTime on the last page are pre-excluded (coverage at/after the truncation boundary is incomplete)"
+      ],
+      "effect": "effective window becomes (selected_at+3d, truncation boundary) instead of (selected_at+3d, selected_at+21d]; selection_rules and their hash are unchanged"
+    }
+  ]
 }
