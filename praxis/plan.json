@@ -1,5 +1,5 @@
 {
-  "id": "2026-12-13-premise-audit",
+  "id": "2026-12-14-engineering-rerun",
   "hypothesis": "A short decisive-premise audit improves valid forecast completion and prevents unit and direction contradictions relative to the previous four-module candidate.",
   "modules": [
     "episteme",
@@ -8,5 +8,5 @@
   "candidate_instruction": "Use one decisive premise and one defeater only. Verify the resolution target, units and direction of each adjustment (including which party holds office if relevant). Distinguish independent evidence from repeated reports. If evidence does not warrant a change, retain the initial estimate. Avoid extended deliberation; output exactly one JSON object with forecast, short rationale and method_audit. Do not invent evidence or change the target.",
   "expected_effect": "Two valid candidate forecasts with no unit or direction contradiction and lower completion token consumption than the prior candidate.",
   "falsifier": "Any invalid candidate output, unsupported adjustment, or unit/direction contradiction; accuracy superiority remains untested until settlement.",
-  "prior_review": "Run 48740649616: baseline 2/2 valid, candidate 0/2 (length and extra JSON), four calls reported zero cost. Baseline completion 8558 tokens; candidate 21985. Fiscal rationale unit notation inconsistent; election out-party advantage assigned to incumbent party. Offline acceptance 49031821369 passed six tests; not a prediction score."
+  "prior_review": "Run 49037472169: baseline 2/2 produced forecasts, candidate 0/2 (Candidate missing method audit), four free calls, cost 0. Commit 97a6d52 later retains a valid forecast when the method audit fails; that fix has not been run live. Not a prediction score."
 }
