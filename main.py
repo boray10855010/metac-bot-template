@@ -8,6 +8,7 @@ from typing import Literal
 import dotenv
 
 # Runtime helpers (env validation, banners, dependency-warning suppression).
+from competition.gate import live_enabled as is_live_enabled
 from bot_helpers import (
     check_environment,
     print_run_summary_banner,
@@ -707,7 +708,7 @@ if __name__ == "__main__":
     run_mode: Literal["tournament", "metaculus_cup", "test_questions"] = args.mode
 
     # Praxis: fail closed before contacting any external service.
-    live_enabled = os.getenv("PRAXIS_LIVE_ENABLED", "").lower() == "true"
+    live_enabled = is_live_enabled()  # env PRAXIS_LIVE_ENABLED=true OR competition/LIVE_ENABLED == "true"
     test_enabled = os.getenv("PRAXIS_TEST_ENABLED", "").lower() == "true"
     if run_mode != "test_questions" and not live_enabled:
         logger.info("Live forecasting is disabled. No API calls made.")

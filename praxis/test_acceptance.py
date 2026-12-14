@@ -303,6 +303,8 @@ def load_tests(loader, tests, pattern):
     tests.addTests(loader.loadTestsFromModule(freeze_acceptance))
     from praxis import test_freeze_llm
     tests.addTests(loader.loadTestsFromModule(test_freeze_llm))
+    from praxis import test_live_gate
+    tests.addTests(loader.loadTestsFromModule(test_live_gate))
     return tests
 
 if __name__=="__main__":
