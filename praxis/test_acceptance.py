@@ -318,6 +318,8 @@ def load_tests(loader, tests, pattern):
     tests.addTests(loader.loadTestsFromModule(test_freeze_llm))
     from praxis import test_live_gate
     tests.addTests(loader.loadTestsFromModule(test_live_gate))
+    from praxis import test_freeze_llm_scoring
+    tests.addTests(loader.loadTestsFromModule(test_freeze_llm_scoring))
     return tests
 
 if __name__=="__main__":

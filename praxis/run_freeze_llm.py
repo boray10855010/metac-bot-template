@@ -481,10 +481,60 @@ def load_prior(paths):
     return rows
 
 
+EXECUTED_LEDGER = "praxis/freeze_llm_executed.json"
+EXECUTED_SCHEMA = "praxis-freeze-llm-executed/1"
+
+
+def archived_results(batch_dir):
+    """Archived result files of earlier runs of this batch: <batch>/llm_run_*/results.jsonl (sorted)."""
+    return sorted(Path(batch_dir).glob("llm_run_*/results.jsonl"))
+
+
+def executed_evidence(plan_sha, batch_dir, ledger_path):
+    """Evidence that this plan commitment was already executed: ledger entries and archived attempted rows.
+
+    Fail closed: an unreadable/invalid ledger or archive raises PreconditionFailed (never treated as 'not executed')."""
+    found = []
+    lp = Path(ledger_path)
+    if lp.exists():
+        try:
+            ledger = json.loads(lp.read_text(encoding="utf-8"))
+            if ledger.get("schema") != EXECUTED_SCHEMA or not isinstance(ledger.get("runs"), list):
+                raise ValueError("bad ledger schema")
+        except (ValueError, OSError) as e:
+            raise PreconditionFailed("executed-runs ledger unreadable (%s); refusing to dispatch" % e)
+        for run_ in ledger["runs"]:
+            if run_.get("plan_commitment_sha256") == plan_sha:
+                found.append({"source": str(lp.name), "run_id": run_.get("run_id"), "requests": run_.get("requests")})
+    for path in archived_results(batch_dir):
+        try:
+            rows = load_prior([path])
+        except (ValueError, OSError) as e:
+            raise PreconditionFailed("archived results unreadable: %s (%s); refusing to dispatch" % (path, e))
+        n = sum(1 for r in rows if r.get("plan_commitment_sha256") == plan_sha and r.get("attempted"))
+        if n:
+            found.append({"source": "%s/%s" % (path.parent.name, path.name), "attempted_rows": n,
+                          "run_ids": sorted({str(r.get("run_id")) for r in rows if r.get("plan_commitment_sha256") == plan_sha})})
+    return found
+
+
+def rerun_guard(config, batch_dir, ledger_path, allow_rerun_sha=None):
+    """Refuse to dispatch any request for a plan commitment that was already executed (GPT-014: prevent a rerun).
+
+    Override only with the exact plan_commitment_sha256 (plan.json key allow_rerun_plan_sha256 or the CLI flag).
+    Returns the evidence list (empty = never executed). Raises PreconditionFailed when refused."""
+    plan_sha = config["plan_commitment_sha256"]
+    found = executed_evidence(plan_sha, batch_dir, ledger_path)
+    if found and allow_rerun_sha != plan_sha:
+        raise PreconditionFailed("rerun refused: plan %s already executed %s; override requires "
+                                 "allow_rerun_plan_sha256 == plan hash" % (plan_sha[:12], json.dumps(found)[:400]))
+    return found
+
+
 def main_from_plan(plan, root=None):
     """Entry from praxis/run_experiment.py (praxis_core.yaml) when plan.json has mode == freeze-batch-llm."""
     root = Path(root) if root else Path(__file__).resolve().parent.parent
-    allowed = {"id", "mode", "batch", "run_config", "prior_results", "note"}
+    allowed = {"id", "mode", "batch", "run_config", "prior_results", "note", "allow_rerun_plan_sha256"}
     if plan.get("mode") != "freeze-batch-llm" or not set(plan) <= allowed or not {"id", "batch", "run_config"} <= set(plan):
         emit("summary", stop_reason="precondition_failed", error="invalid freeze-batch plan.json")
         return 4
@@ -493,6 +543,14 @@ def main_from_plan(plan, root=None):
             emit("summary", stop_reason="precondition_failed", error="path outside praxis/")
             return 4
     config = json.loads((root / plan["run_config"]).read_text(encoding="utf-8"))
+    # Rerun guard first: before the API key, the plan comment lookup or the transport guard (no network before it).
+    try:
+        evidence = rerun_guard(config, root / plan["batch"], root / EXECUTED_LEDGER, plan.get("allow_rerun_plan_sha256"))
+    except (PreconditionFailed, KeyError) as e:
+        emit("summary", stop_reason="precondition_failed", error="%s: %s" % (type(e).__name__, str(e)[:500]), requests=0)
+        return 4
+    if evidence:
+        emit("rerun_override", plan_commitment_sha256=config["plan_commitment_sha256"], evidence=evidence)
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         emit("summary", stop_reason="precondition_failed", error="OPENROUTER_API_KEY not set")
@@ -509,7 +567,8 @@ def main_from_plan(plan, root=None):
     emit("plan_comment", **comment)
     with transport_guard(data_hosts=frozenset(), paid_allowlist=paid):
         code, _ = run(config, root / plan["batch"], transport=transport, out_dir=root / "praxis_freeze_llm_out",
-                      prior_results=load_prior([root / p for p in plan.get("prior_results") or []]),
+                      prior_results=load_prior([root / p for p in plan.get("prior_results") or []]
+                                               + archived_results(root / plan["batch"])),
                       check_comment=False)
     return code
 
@@ -520,12 +579,21 @@ def main(argv=None):
     ap.add_argument("--batch")
     ap.add_argument("--run-config")
     ap.add_argument("--dry-run", action="store_true", help="verify everything and print the schedule; no model call")
+    ap.add_argument("--allow-rerun-plan-sha256", help="explicit override of the rerun guard: the exact plan hash")
     a = ap.parse_args(argv)
     if a.dry_run:
         config = json.loads(Path(a.run_config).read_text(encoding="utf-8"))
+        root = Path(__file__).resolve().parent.parent
+        try:  # report only: a dry run makes no model call
+            emit("rerun_guard", evidence=executed_evidence(config["plan_commitment_sha256"], a.batch,
+                                                           root / EXECUTED_LEDGER))
+        except PreconditionFailed as e:
+            emit("rerun_guard", error=str(e)[:300])
         code, s = run(config, a.batch, transport=None, dry_run=True, check_comment=False)
         return code
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
+    if a.allow_rerun_plan_sha256:
+        plan["allow_rerun_plan_sha256"] = a.allow_rerun_plan_sha256
     return main_from_plan(plan)
 
 
